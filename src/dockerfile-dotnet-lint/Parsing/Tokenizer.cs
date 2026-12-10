@@ -8,25 +8,47 @@ namespace DockerfileDotnetLint.Parsing;
 /// </summary>
 internal static class Tokenizer
 {
-    public static IReadOnlyList<string> Split(string arguments)
+    /// <summary>
+    /// Parses JSON exec form. Succeeds only for a JSON array whose elements are all non-null strings;
+    /// anything else (invalid JSON, numbers, nulls, shell tests such as <c>[ -f x ]</c>) is shell form.
+    /// </summary>
+    /// <param name="arguments">Raw instruction arguments.</param>
+    /// <param name="items">The array elements when exec form is recognised; an empty list otherwise.</param>
+    internal static bool TryParseExecForm(string arguments, out IReadOnlyList<string> items)
     {
+        items = Array.Empty<string>();
         var trimmed = arguments.Trim();
-        if (trimmed.StartsWith('[') && trimmed.EndsWith(']'))
+        if (!trimmed.StartsWith('[') || !trimmed.EndsWith(']'))
         {
-            try
-            {
-                var items = JsonSerializer.Deserialize<string[]>(trimmed);
-                if (items is not null)
-                {
-                    return items;
-                }
-            }
-            catch (JsonException)
-            {
-                // Docker falls back to shell form when the JSON is invalid.
-            }
+            return false;
         }
 
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<string?[]>(trimmed);
+            if (parsed is null || parsed.Any(s => s is null))
+            {
+                return false;
+            }
+
+            items = parsed.Select(s => s!).ToArray();
+            return true;
+        }
+        catch (JsonException)
+        {
+            // Docker falls back to shell form when the JSON is invalid.
+            return false;
+        }
+    }
+
+    public static IReadOnlyList<string> Split(string arguments)
+    {
+        if (TryParseExecForm(arguments, out var items))
+        {
+            return items;
+        }
+
+        var trimmed = arguments.Trim();
         var result = new List<string>();
         var current = new StringBuilder();
         char? quote = null;

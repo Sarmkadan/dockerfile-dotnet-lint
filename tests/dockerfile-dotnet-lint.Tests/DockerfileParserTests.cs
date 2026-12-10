@@ -198,4 +198,39 @@ public class DockerfileParserTests
         Assert.True(cmd.IsExecForm);
         Assert.Equal(["dotnet", "App.dll"], cmd.Tokens);
     }
+
+    [Fact]
+    public void Tokens_ExecFormWithNull_FallsBackToShellForm()
+    {
+        var df = DockerfileParser.Parse("FROM alpine:3.20\nCOPY [null, \"/app\"]\n");
+        var copy = df.Stages[0].Instructions[0];
+        Assert.False(copy.IsExecForm);
+        Assert.All(copy.Tokens, t => Assert.NotNull(t));
+        TestUtil.Lint("FROM alpine:3.20\nCOPY [null, \"/app\"]\nADD [null, \"x\"]\n");
+    }
+
+    [Fact]
+    public void IsExecForm_ShellTest_IsFalse()
+    {
+        var df = DockerfileParser.Parse("FROM alpine:3.20\nRUN [ -f /app/x ] && echo ok\n");
+        var run = df.Stages[0].Instructions[0];
+        Assert.False(run.IsExecForm);
+        Assert.Equal("[", run.Tokens[0]);
+    }
+
+    [Fact]
+    public void IsExecForm_NumbersArray_IsFalse()
+    {
+        var df = DockerfileParser.Parse("FROM alpine:3.20\nCMD [1, 2]\n");
+        Assert.False(df.Stages[0].Instructions[0].IsExecForm);
+    }
+
+    [Fact]
+    public void IsExecForm_EmptyArray_IsTrue()
+    {
+        var df = DockerfileParser.Parse("FROM alpine:3.20\nCMD []\n");
+        var cmd = df.Stages[0].Instructions[0];
+        Assert.True(cmd.IsExecForm);
+        Assert.Empty(cmd.Tokens);
+    }
 }

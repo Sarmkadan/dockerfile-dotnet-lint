@@ -10,7 +10,7 @@ namespace DockerfileDotnetLint.Parsing;
 public sealed record Instruction(string Keyword, string Arguments, int Line, int EndLine)
 {
     /// <summary>Gets a value indicating whether the arguments are in JSON exec form.</summary>
-    public bool IsExecForm => Arguments.TrimStart().StartsWith('[');
+    public bool IsExecForm => Tokenizer.TryParseExecForm(Arguments, out _);
 
     /// <summary>Gets the arguments split into tokens, honouring JSON exec form and simple quoting.</summary>
     public IReadOnlyList<string> Tokens => Tokenizer.Split(Arguments);
