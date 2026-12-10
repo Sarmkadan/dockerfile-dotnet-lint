@@ -1,0 +1,156 @@
+using static DockerfileDotnetLint.Tests.TestUtil;
+
+namespace DockerfileDotnetLint.Tests;
+
+public class RuleTests
+{
+    private const string Pin = "@sha256:0000000000000000000000000000000000000000000000000000000000000000";
+
+    [Fact]
+    public void Dnl001_SdkFinalStage_IsReported_IncludingViaParentStage()
+    {
+        Assert.Contains("DNL001", Ids("FROM mcr.microsoft.com/dotnet/sdk:8.0\nRUN dotnet run\n"));
+        Assert.Contains("DNL001", Ids("FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build\nFROM build AS final\n"));
+        Assert.DoesNotContain("DNL001", Ids("FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build\nFROM mcr.microsoft.com/dotnet/aspnet:8.0\n"));
+    }
+
+    [Fact]
+    public void Dnl002_RuntimeTagMustMatchTfm_SdkMayBeNewer()
+    {
+        const string df = "FROM mcr.microsoft.com/dotnet/sdk:9.0 AS build\nFROM mcr.microsoft.com/dotnet/aspnet:9.0\n";
+        var diags = Lint(df, Project("net8.0")).Where(d => d.RuleId == "DNL002").ToList();
+        var d = Assert.Single(diags);
+        Assert.Equal(2, d.Line);
+        Assert.DoesNotContain(Lint(df, Project("net9.0")), x => x.RuleId == "DNL002");
+        Assert.Contains("DNL002", Ids("FROM mcr.microsoft.com/dotnet/sdk:8.0\n", Project("net9.0")));
+    }
+
+    [Fact]
+    public void Dnl002_WithoutProject_IsSilent()
+    {
+        Assert.DoesNotContain("DNL002", Ids("FROM mcr.microsoft.com/dotnet/aspnet:6.0\n"));
+    }
+
+    [Fact]
+    public void Dnl003_CopyDotBeforeRestore_IsReported()
+    {
+        var diag = Assert.Single(Lint("FROM mcr.microsoft.com/dotnet/sdk:8.0\nCOPY . .\nRUN dotnet restore\n"), d => d.RuleId == "DNL003");
+        Assert.Equal(2, diag.Line);
+        Assert.DoesNotContain("DNL003", Ids("FROM mcr.microsoft.com/dotnet/sdk:8.0\nCOPY *.csproj .\nRUN dotnet restore\nCOPY . .\nRUN dotnet publish\n"));
+    }
+
+    [Fact]
+    public void Dnl004_MissingUser_SkipsChiseledImages()
+    {
+        Assert.Contains("DNL004", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\n"));
+        Assert.DoesNotContain("DNL004", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0-noble-chiseled\n"));
+        Assert.DoesNotContain("DNL004", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\nUSER app\n"));
+    }
+
+    [Theory]
+    [InlineData("USER root", true)]
+    [InlineData("USER 0:0", true)]
+    [InlineData("USER root\nRUN chown app /data\nUSER app", false)]
+    [InlineData("USER $APP_UID", false)]
+    public void Dnl005_LastUserRoot_IsReported(string users, bool expected)
+    {
+        var ids = Ids($"FROM mcr.microsoft.com/dotnet/aspnet:8.0\n{users}\n");
+        Assert.Equal(expected, ids.Contains("DNL005"));
+    }
+
+    [Fact]
+    public void Dnl006_UnpinnedMcrImage_IsReported()
+    {
+        Assert.Contains("DNL006", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\n"));
+        Assert.DoesNotContain("DNL006", Ids($"FROM mcr.microsoft.com/dotnet/aspnet:8.0{Pin}\n"));
+        Assert.DoesNotContain("DNL006", Ids("FROM ubuntu:24.04\n"));
+    }
+
+    [Theory]
+    [InlineData("mcr.microsoft.com/dotnet/aspnet", true)]
+    [InlineData("mcr.microsoft.com/dotnet/aspnet:latest", true)]
+    [InlineData("mcr.microsoft.com/dotnet/aspnet:8.0", false)]
+    [InlineData("scratch", false)]
+    [InlineData("mcr.microsoft.com/dotnet/aspnet:${TAG}", false)]
+    public void Dnl007_FloatingTag(string image, bool expected)
+    {
+        Assert.Equal(expected, Ids($"FROM {image}\n").Contains("DNL007"));
+    }
+
+    [Fact]
+    public void Dnl008_DiagnosticsEnv_RequiredOnDotnetRuntimeStage()
+    {
+        Assert.Contains("DNL008", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\n"));
+        Assert.DoesNotContain("DNL008", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\nENV DOTNET_EnableDiagnostics=0\n"));
+        Assert.DoesNotContain("DNL008", Ids("FROM node:22\n"));
+    }
+
+    [Fact]
+    public void Dnl009_CurlHealthcheckOnChiseled_IsReported()
+    {
+        const string hc = "HEALTHCHECK --interval=30s CMD curl -f http://localhost:8080/health || exit 1\n";
+        Assert.Contains("DNL009", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0-jammy-chiseled\n" + hc));
+        Assert.DoesNotContain("DNL009", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\n" + hc));
+        Assert.DoesNotContain("DNL009", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0-jammy-chiseled\nCOPY --from=tools /usr/bin/curl /usr/bin/curl\n" + hc));
+    }
+
+    [Theory]
+    [InlineData("ENV ASPNETCORE_URLS=http://+:5000\nEXPOSE 80", true)]
+    [InlineData("ENV ASPNETCORE_URLS=http://+:5000;https://+:5001\nEXPOSE 5001/tcp", false)]
+    [InlineData("ENV ASPNETCORE_HTTP_PORTS=9000\nEXPOSE 8080", true)]
+    [InlineData("EXPOSE 80", true)]
+    [InlineData("EXPOSE 8080", false)]
+    [InlineData("ENV ASPNETCORE_URLS=http://+:5000", false)]
+    public void Dnl010_PortMismatch(string body, bool expected)
+    {
+        Assert.Equal(expected, Ids($"FROM mcr.microsoft.com/dotnet/aspnet:8.0\n{body}\n").Contains("DNL010"));
+    }
+
+    [Fact]
+    public void Dnl010_PreNet8DefaultPortIs80()
+    {
+        Assert.DoesNotContain("DNL010", Ids("FROM mcr.microsoft.com/dotnet/aspnet:7.0\nEXPOSE 80\n"));
+    }
+
+    [Fact]
+    public void Dnl011_SelfContainedOnAspnet_IsReported()
+    {
+        Assert.Contains("DNL011", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\n", Project("net8.0", selfContained: true)));
+        Assert.DoesNotContain("DNL011", Ids("FROM mcr.microsoft.com/dotnet/runtime-deps:8.0\n", Project("net8.0", selfContained: true)));
+        Assert.DoesNotContain("DNL011", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\n", Project("net8.0")));
+    }
+
+    [Fact]
+    public void Dnl012_AddForLocalFiles_ButNotArchives()
+    {
+        Assert.Contains("DNL012", Ids("FROM alpine:3.20\nADD app/ /app/\n"));
+        Assert.DoesNotContain("DNL012", Ids("FROM alpine:3.20\nADD rootfs.tar.gz /\n"));
+    }
+
+    [Fact]
+    public void GoodFixture_HasNoFindings()
+    {
+        var dir = Fixture("good");
+        var df = Parsing.DockerfileParser.ParseFile(Path.Combine(dir, "Dockerfile"));
+        var diags = new Linter().Lint(df, Dotnet.DotnetContext.Discover(df, dir));
+        Assert.Empty(diags);
+    }
+
+    [Fact]
+    public void BadFixture_ReportsExpectedRules()
+    {
+        var df = Parsing.DockerfileParser.ParseFile(Fixture("bad", "Dockerfile"));
+        var ctx = Dotnet.DotnetContext.FromProjects([Fixture("bad", "Api.csproj")]);
+        var ids = new Linter().Lint(df, ctx).Select(d => d.RuleId).ToHashSet();
+        Assert.Superset(new HashSet<string> { "DNL001", "DNL003", "DNL005", "DNL006", "DNL007", "DNL010" }, ids);
+    }
+
+    [Fact]
+    public void Registry_HasTwelveUniqueRulesWithExplanations()
+    {
+        var all = Rules.RuleRegistry.All;
+        Assert.Equal(12, all.Count);
+        Assert.Equal(all.Count, all.Select(r => r.Id).Distinct().Count());
+        Assert.All(all, r => Assert.False(string.IsNullOrWhiteSpace(r.Explanation)));
+    }
+}

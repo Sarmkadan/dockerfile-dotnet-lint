@@ -1,0 +1,86 @@
+using System.Text.Json;
+
+namespace DockerfileDotnetLint.Tests;
+
+public class CliTests
+{
+    private static (int Code, string Out, string Err) Run(params string[] args)
+    {
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var code = Cli.Run(args, stdout, stderr);
+        return (code, stdout.ToString(), stderr.ToString());
+    }
+
+    [Fact]
+    public void Check_GoodFixture_ExitsZero()
+    {
+        var (code, output, _) = Run("check", TestUtil.Fixture("good", "Dockerfile"));
+        Assert.Equal(0, code);
+        Assert.Contains("No problems found.", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Check_BadFixtureWithProject_ExitsOneAndReportsTfm()
+    {
+        var (code, output, _) = Run("check", TestUtil.Fixture("bad", "Dockerfile"), "--project", TestUtil.Fixture("bad", "Api.csproj"));
+        Assert.Equal(1, code);
+        Assert.Contains("DNL001", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Check_JsonFormat_IsValidJsonArray()
+    {
+        var (_, output, _) = Run("check", TestUtil.Fixture("bad", "Dockerfile"), "--format", "json");
+        using var doc = JsonDocument.Parse(output);
+        Assert.Equal(JsonValueKind.Array, doc.RootElement.ValueKind);
+        Assert.True(doc.RootElement.GetArrayLength() > 0);
+    }
+
+    [Fact]
+    public void Check_SarifFormat_HasRulesAndResults()
+    {
+        var (_, output, _) = Run("check", TestUtil.Fixture("bad", "Dockerfile"), "--format", "sarif");
+        using var doc = JsonDocument.Parse(output);
+        var run = doc.RootElement.GetProperty("runs")[0];
+        Assert.Equal("2.1.0", doc.RootElement.GetProperty("version").GetString());
+        Assert.Equal(12, run.GetProperty("tool").GetProperty("driver").GetProperty("rules").GetArrayLength());
+        Assert.True(run.GetProperty("results").GetArrayLength() > 0);
+    }
+
+    [Fact]
+    public void Check_FailOnError_IgnoresWarnings()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"ddl-{Guid.NewGuid():N}.Dockerfile");
+        File.WriteAllText(path, "FROM mcr.microsoft.com/dotnet/aspnet:8.0\nENV DOTNET_EnableDiagnostics=0\n");
+        try
+        {
+            Assert.Equal(1, Run("check", path).Code);
+            Assert.Equal(0, Run("check", path, "--fail-on", "error").Code);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Explain_KnownRule_PrintsExplanation()
+    {
+        var (code, output, _) = Run("explain", "dnl001");
+        Assert.Equal(0, code);
+        Assert.StartsWith("DNL001:", output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("explain", "DNL999")]
+    [InlineData("check", "does-not-exist.Dockerfile")]
+    [InlineData("check", "x", "--format", "xml")]
+    [InlineData("frobnicate")]
+    public void InvalidInput_ExitsTwo(params string[] args)
+    {
+        var (code, _, err) = Run(args);
+        Assert.Equal(2, code);
+        Assert.Contains("error:", err, StringComparison.Ordinal);
+    }
+}
