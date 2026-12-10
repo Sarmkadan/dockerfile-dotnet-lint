@@ -58,18 +58,64 @@ public sealed class RootUserRule : DockerRule
     public override IEnumerable<Diagnostic> Check(LintContext context)
     {
         var final = context.Dockerfile.FinalStage;
-        var last = final?.OfKindInherited("USER").LastOrDefault();
-        if (last is null)
+        if (final is null || LastUser(final) is not { } found)
         {
             yield break;
         }
 
-        var user = last.Arguments.Trim().Split(':')[0];
-        if (user is "root" or "0")
+        var (owner, last) = found;
+        var text = last.Arguments.Trim();
+        var resolved = ResolveUser(owner, text);
+        if (!IsRoot(resolved))
         {
-            yield return Report($"Last USER in the final stage is '{last.Arguments.Trim()}'.", last.Line, final);
+            yield break;
         }
+
+        var message = resolved == text
+            ? $"Last USER in the final stage is '{text}'."
+            : $"Last USER in the final stage is '{text}', which resolves to '{resolved}'.";
+        yield return Report(message, last.Line, final);
     }
+
+    /// <summary>UID that .NET 8+ images define as APP_UID for their built-in non-root 'app' user.</summary>
+    private const string DefaultAppUid = "1654";
+
+    /// <summary>Finds the last USER instruction visible in the stage, searching parent stages when the stage has none.</summary>
+    private static (Stage Owner, Instruction User)? LastUser(Stage final)
+    {
+        for (var stage = final; stage is not null; stage = stage.Parent)
+        {
+            if (stage.OfKind("USER").LastOrDefault() is { } user)
+            {
+                return (stage, user);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Expands variables in a USER argument using the owning stage's ARG and ENV values. An unset APP_UID resolves to
+    /// the .NET default 1654, so <c>USER $APP_UID</c> is never mistaken for root. Other unknown variables stay verbatim.
+    /// </summary>
+    private static string ResolveUser(Stage owner, string arguments)
+    {
+        var scope = new Dictionary<string, string?>(owner.Args, StringComparer.Ordinal);
+        foreach (var (name, value) in owner.Env)
+        {
+            scope[name] = value;
+        }
+
+        if (string.IsNullOrEmpty(scope.GetValueOrDefault("APP_UID")))
+        {
+            scope["APP_UID"] = DefaultAppUid;
+        }
+
+        return DockerfileParser.Substitute(arguments, scope).Trim();
+    }
+
+    /// <summary>True when the user part of a <c>user[:group]</c> value is root, by name or by UID 0.</summary>
+    private static bool IsRoot(string resolved) => resolved.Split(':')[0] is "root" or "0";
 }
 
 /// <summary>DNL008: the final stage does not disable the diagnostics IPC channel.</summary>

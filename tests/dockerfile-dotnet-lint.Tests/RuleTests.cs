@@ -73,19 +73,36 @@ public class RuleTests
         Assert.Contains("line 4", diag.Message);
     }
 
-    [Fact]
-    public void Dnl004_MissingUser_SkipsChiseledImages()
+    [Theory]
+    [InlineData("mcr.microsoft.com/dotnet/aspnet:8.0", "", true)]
+    [InlineData("mcr.microsoft.com/dotnet/aspnet:8.0", "USER app", false)]
+    [InlineData("mcr.microsoft.com/dotnet/runtime-deps:8.0", "", true)]
+    [InlineData("mcr.microsoft.com/dotnet/aspnet:8.0-noble-chiseled", "", false)]
+    [InlineData("mcr.microsoft.com/dotnet/runtime-deps:8.0-noble-chiseled", "", false)]
+    [InlineData("mcr.microsoft.com/dotnet/aspnet:8.0-distroless", "", false)]
+    public void Dnl004_MissingUser_SkipsChiseledAndDistrolessImages(string image, string body, bool expected)
     {
-        Assert.Contains("DNL004", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\n"));
-        Assert.DoesNotContain("DNL004", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0-noble-chiseled\n"));
-        Assert.DoesNotContain("DNL004", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\nUSER app\n"));
+        Assert.Equal(expected, Ids($"FROM {image}\n{body}\n").Contains("DNL004"));
     }
 
     [Theory]
     [InlineData("USER root", true)]
     [InlineData("USER 0:0", true)]
+    [InlineData("USER root:app", true)]
+    [InlineData("USER 0:app", true)]
     [InlineData("USER root\nRUN chown app /data\nUSER app", false)]
     [InlineData("USER $APP_UID", false)]
+    [InlineData("USER ${APP_UID}", false)]
+    [InlineData("USER ${APP_UID:-0}", false)]
+    [InlineData("USER app:app", false)]
+    [InlineData("USER 1654:1654", false)]
+    [InlineData("ARG APP_UID=0\nUSER ${APP_UID}", true)]
+    [InlineData("ARG APP_UID=0\nUSER $APP_UID:app", true)]
+    [InlineData("ARG APP_UID=1654\nUSER $APP_UID", false)]
+    [InlineData("ARG APP_UID\nUSER $APP_UID", false)]
+    [InlineData("ENV APP_UID=0\nUSER $APP_UID", true)]
+    [InlineData("ARG RUN_AS=root\nUSER ${RUN_AS}", true)]
+    [InlineData("ARG RUN_AS\nUSER $RUN_AS", false)]
     public void Dnl005_LastUserRoot_IsReported(string users, bool expected)
     {
         var ids = Ids($"FROM mcr.microsoft.com/dotnet/aspnet:8.0\n{users}\n");
