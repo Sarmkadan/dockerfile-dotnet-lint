@@ -50,4 +50,145 @@ public class DotnetContextTests
         var df = DockerfileParser.Parse("FROM alpine:3.20\nCOPY --from=build x.csproj .\nCOPY missing.csproj .\n");
         Assert.Same(DotnetContext.Empty, DotnetContext.Discover(df, TestUtil.Fixture()));
     }
+
+    [Fact]
+    public void Discover_LeadingSlash_IsRelativeToContext()
+    {
+        var root = NewTempDirectory();
+        try
+        {
+            WriteFile(root, Path.Combine("src", "Api", "Api.csproj"), Csproj("net8.0"));
+            var df = DockerfileParser.Parse("FROM alpine:3.20\nCOPY /src/Api/Api.csproj ./\n");
+            var ctx = DotnetContext.Discover(df, root);
+            Assert.Single(ctx.Projects);
+            Assert.Equal(new Version(8, 0), ctx.DotnetVersion);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Discover_ParentTraversal_IsIgnored()
+    {
+        var parent = NewTempDirectory();
+        try
+        {
+            var root = Path.Combine(parent, "context");
+            Directory.CreateDirectory(root);
+            WriteFile(parent, "Outside.csproj", Csproj("net8.0"));
+            var df = DockerfileParser.Parse("FROM alpine:3.20\nCOPY ../Outside.csproj .\n");
+            Assert.Same(DotnetContext.Empty, DotnetContext.Discover(df, root));
+        }
+        finally
+        {
+            Directory.Delete(parent, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Discover_Wildcard_ExpandsMatches()
+    {
+        var root = NewTempDirectory();
+        try
+        {
+            WriteFile(root, Path.Combine("src", "A", "A.csproj"), Csproj("net8.0"));
+            WriteFile(root, Path.Combine("src", "B", "B.csproj"), Csproj("net8.0"));
+            var df = DockerfileParser.Parse("FROM alpine:3.20\nCOPY src/*/*.csproj ./\n");
+            var ctx = DotnetContext.Discover(df, root);
+            Assert.Equal(["A.csproj", "B.csproj"], ctx.Projects.Select(p => Path.GetFileName(p.Path)));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Discover_CopyDot_FindsSingleProject()
+    {
+        var root = NewTempDirectory();
+        try
+        {
+            WriteFile(root, Path.Combine("App", "App.csproj"), Csproj("net8.0"));
+            WriteFile(root, Path.Combine("App", "obj", "x.csproj"), Csproj("net6.0"));
+            var df = DockerfileParser.Parse("FROM alpine:3.20\nCOPY . .\n");
+            var ctx = DotnetContext.Discover(df, root);
+            var project = Assert.Single(ctx.Projects);
+            Assert.Equal("App.csproj", Path.GetFileName(project.Path));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Discover_CopyDot_AmbiguousProjects_ReturnsEmpty()
+    {
+        var root = NewTempDirectory();
+        try
+        {
+            WriteFile(root, Path.Combine("A", "A.csproj"), Csproj("net8.0"));
+            WriteFile(root, Path.Combine("B", "B.csproj"), Csproj("net8.0"));
+            var df = DockerfileParser.Parse("FROM alpine:3.20\nCOPY . .\n");
+            Assert.Same(DotnetContext.Empty, DotnetContext.Discover(df, root));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Discover_MalformedProject_IsSkipped()
+    {
+        var root = NewTempDirectory();
+        try
+        {
+            WriteFile(root, "Bad.csproj", "<Project");
+            var df = DockerfileParser.Parse("FROM alpine:3.20\nCOPY Bad.csproj .\n");
+            Assert.Same(DotnetContext.Empty, DotnetContext.Discover(df, root));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Discover_FsProj_IsFound()
+    {
+        var root = NewTempDirectory();
+        try
+        {
+            WriteFile(root, "App.fsproj", Csproj("net8.0"));
+            var df = DockerfileParser.Parse("FROM alpine:3.20\nCOPY App.fsproj .\n");
+            var ctx = DotnetContext.Discover(df, root);
+            Assert.Single(ctx.Projects);
+            Assert.Equal(new Version(8, 0), ctx.DotnetVersion);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static string NewTempDirectory()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "dnl-ctx-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    private static void WriteFile(string root, string relativePath, string content)
+    {
+        var path = Path.Combine(root, relativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, content);
+    }
+
+    private static string Csproj(string tfm) =>
+        $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>{tfm}</TargetFramework></PropertyGroup></Project>";
 }
