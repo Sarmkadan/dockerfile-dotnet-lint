@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -9,6 +10,9 @@ namespace DockerfileDotnetLint.Output;
 /// <summary>Renders diagnostics as text, JSON or SARIF 2.1.0.</summary>
 public static class DiagnosticFormatter
 {
+    private const string ParseProblemId = "DNL000";
+    private const string HelpUri = "https://github.com/Sarmkadan/dockerfile-dotnet-lint#rules";
+
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
     /// <summary>Renders diagnostics in the requested format (<c>text</c>, <c>json</c> or <c>sarif</c>).</summary>
@@ -58,34 +62,49 @@ public static class DiagnosticFormatter
     public static string Sarif(string path, IReadOnlyList<Diagnostic> diagnostics)
     {
         var rules = new JsonArray();
+        var ruleIndexes = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var rule in RuleRegistry.All)
         {
+            ruleIndexes[rule.Id] = rules.Count;
             rules.Add(new JsonObject
             {
                 ["id"] = rule.Id,
                 ["shortDescription"] = new JsonObject { ["text"] = rule.Title },
                 ["fullDescription"] = new JsonObject { ["text"] = rule.Explanation },
                 ["defaultConfiguration"] = new JsonObject { ["level"] = Level(rule.Severity) },
+                ["helpUri"] = HelpUri,
             });
         }
+
+        ruleIndexes[ParseProblemId] = rules.Count;
+        rules.Add(new JsonObject
+        {
+            ["id"] = ParseProblemId,
+            ["shortDescription"] = new JsonObject { ["text"] = "Dockerfile parse problem" },
+            ["defaultConfiguration"] = new JsonObject { ["level"] = "error" },
+            ["helpUri"] = HelpUri,
+        });
 
         var results = new JsonArray();
         foreach (var d in diagnostics)
         {
-            results.Add(new JsonObject
+            var result = new JsonObject { ["ruleId"] = d.RuleId };
+            if (ruleIndexes.TryGetValue(d.RuleId, out var ruleIndex))
             {
-                ["ruleId"] = d.RuleId,
-                ["level"] = Level(d.Severity),
-                ["message"] = new JsonObject { ["text"] = d.Message },
-                ["locations"] = new JsonArray(new JsonObject
+                result["ruleIndex"] = ruleIndex;
+            }
+
+            result["level"] = Level(d.Severity);
+            result["message"] = new JsonObject { ["text"] = d.Message };
+            result["locations"] = new JsonArray(new JsonObject
+            {
+                ["physicalLocation"] = new JsonObject
                 {
-                    ["physicalLocation"] = new JsonObject
-                    {
-                        ["artifactLocation"] = new JsonObject { ["uri"] = path.Replace('\\', '/') },
-                        ["region"] = new JsonObject { ["startLine"] = Math.Max(1, d.Line) },
-                    },
-                }),
+                    ["artifactLocation"] = new JsonObject { ["uri"] = ArtifactUri(path) },
+                    ["region"] = new JsonObject { ["startLine"] = Math.Max(1, d.Line) },
+                },
             });
+            results.Add(result);
         }
 
         var log = new JsonObject
@@ -99,6 +118,7 @@ public static class DiagnosticFormatter
                     ["driver"] = new JsonObject
                     {
                         ["name"] = "dockerfile-dotnet-lint",
+                        ["version"] = DriverVersion(),
                         ["informationUri"] = "https://github.com/Sarmkadan/dockerfile-dotnet-lint",
                         ["rules"] = rules,
                     },
@@ -107,6 +127,25 @@ public static class DiagnosticFormatter
             }),
         };
         return log.ToJsonString(Indented);
+    }
+
+    /// <summary>Returns the assembly's informational version without any <c>+commit</c> build-metadata suffix.</summary>
+    private static string DriverVersion()
+    {
+        var informational = typeof(DiagnosticFormatter).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0";
+        var plus = informational.IndexOf('+');
+        return plus >= 0 ? informational[..plus] : informational;
+    }
+
+    /// <summary>Builds a SARIF artifact URI: a <c>file</c> URI for rooted paths, otherwise a percent-encoded relative reference.</summary>
+    private static string ArtifactUri(string path)
+    {
+        if (Path.IsPathRooted(path))
+        {
+            return new Uri(Path.GetFullPath(path)).AbsoluteUri;
+        }
+
+        return string.Join('/', path.Replace('\\', '/').Split('/').Select(Uri.EscapeDataString));
     }
 
     private static string Level(Severity severity) => severity switch

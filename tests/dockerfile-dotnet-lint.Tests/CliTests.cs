@@ -1,4 +1,5 @@
 using System.Text.Json;
+using DockerfileDotnetLint.Rules;
 
 namespace DockerfileDotnetLint.Tests;
 
@@ -44,7 +45,7 @@ public class CliTests
         using var doc = JsonDocument.Parse(output);
         var run = doc.RootElement.GetProperty("runs")[0];
         Assert.Equal("2.1.0", doc.RootElement.GetProperty("version").GetString());
-        Assert.Equal(12, run.GetProperty("tool").GetProperty("driver").GetProperty("rules").GetArrayLength());
+        Assert.Equal(RuleRegistry.All.Count + 1, run.GetProperty("tool").GetProperty("driver").GetProperty("rules").GetArrayLength());
         Assert.True(run.GetProperty("results").GetArrayLength() > 0);
     }
 
