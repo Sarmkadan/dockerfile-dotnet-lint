@@ -1,3 +1,4 @@
+using System.Reflection;
 using DockerfileDotnetLint.Dotnet;
 using DockerfileDotnetLint.Output;
 using DockerfileDotnetLint.Parsing;
@@ -12,35 +13,77 @@ public static class Cli
         "Usage:\n" +
         "  dockerfile-dotnet-lint check <Dockerfile> [--project <csproj>]... [--format text|json|sarif] [--fail-on error|warning|info|none]\n" +
         "  dockerfile-dotnet-lint explain <ruleId>\n" +
-        "  dockerfile-dotnet-lint rules\n";
+        "  dockerfile-dotnet-lint rules\n" +
+        "  dockerfile-dotnet-lint --version | -V\n";
 
-    /// <summary>Runs the CLI. Returns 0 when clean, 1 when findings reach the fail threshold, 2 on usage errors.</summary>
+    /// <summary>
+    /// Runs the CLI. Returns 0 when clean, 1 when findings reach the fail threshold, 2 on usage or I/O errors,
+    /// and 3 on an unexpected internal error (reported on <paramref name="stderr"/>).
+    /// </summary>
     public static int Run(string[] args, TextWriter stdout, TextWriter stderr)
     {
         ArgumentNullException.ThrowIfNull(args);
         ArgumentNullException.ThrowIfNull(stdout);
         ArgumentNullException.ThrowIfNull(stderr);
-        if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
+        if (args.Length == 0)
         {
-            stdout.Write(Usage);
-            return args.Length == 0 ? 2 : 0;
+            stderr.Write(Usage);
+            return 2;
         }
 
+        if (args[0] is "-h" or "--help" or "help")
+        {
+            stdout.Write(Usage);
+            return 0;
+        }
+
+        if (args[0] is "--version" or "-V")
+        {
+            stdout.WriteLine($"dockerfile-dotnet-lint {VersionString()}");
+            return 0;
+        }
+
+        return Guard(() => args[0] switch
+        {
+            "check" => Check(args[1..], stdout, stderr),
+            "explain" => Explain(args[1..], stdout, stderr),
+            "rules" => ListRules(stdout),
+            _ => Fail(stderr, $"Unknown command '{args[0]}'."),
+        }, stderr);
+    }
+
+    /// <summary>
+    /// Runs <paramref name="action"/> and maps its failures to exit codes. Usage and I/O failures are written to
+    /// <paramref name="stderr"/> as <c>error: message</c> and return 2. Any other exception is written as
+    /// <c>internal error: Type: message</c> with a request to report it, and returns 3.
+    /// </summary>
+    internal static int Guard(Func<int> action, TextWriter stderr)
+    {
         try
         {
-            return args[0] switch
-            {
-                "check" => Check(args[1..], stdout, stderr),
-                "explain" => Explain(args[1..], stdout, stderr),
-                "rules" => ListRules(stdout),
-                _ => Fail(stderr, $"Unknown command '{args[0]}'."),
-            };
+            return action();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException or InvalidDataException or ArgumentException)
         {
             stderr.WriteLine($"error: {ex.Message}");
             return 2;
         }
+#pragma warning disable CA1031 // Deliberate process boundary: any unexpected failure must become exit code 3, not an unhandled crash.
+        catch (Exception ex)
+        {
+            stderr.WriteLine($"internal error: {ex.GetType().Name}: {ex.Message}");
+            stderr.WriteLine("Please report this at https://github.com/Sarmkadan/dockerfile-dotnet-lint/issues");
+            return 3;
+        }
+#pragma warning restore CA1031
+    }
+
+    /// <summary>Returns the assembly's informational version without any <c>+commit</c> build-metadata suffix.</summary>
+    private static string VersionString()
+    {
+        var informational = typeof(Cli).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0";
+        var plus = informational.IndexOf('+');
+        return plus >= 0 ? informational[..plus] : informational;
     }
 
     private static int Check(string[] args, TextWriter stdout, TextWriter stderr)

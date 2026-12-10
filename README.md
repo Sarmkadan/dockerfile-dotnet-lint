@@ -34,7 +34,7 @@ dockerfile-dotnet-lint rules
 ```
 
 Without `--project`, project files copied by `COPY src/Api/Api.csproj ...` are discovered relative to the Dockerfile
-directory. Exit codes: `0` clean, `1` findings at or above `--fail-on` (default `warning`), `2` usage or I/O error.
+directory. Exit codes: `0` clean, `1` findings at or above `--fail-on` (default `warning`), `2` usage or I/O error, `3` internal error (please report it).
 
 ```
 Dockerfile:1: error DNL001: Final stage '#0' is based on mcr.microsoft.com/dotnet/sdk:latest; ...

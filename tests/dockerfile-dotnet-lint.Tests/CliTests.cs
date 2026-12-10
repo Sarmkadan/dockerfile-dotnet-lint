@@ -148,4 +148,50 @@ public class CliTests
         Assert.Equal(2, code);
         Assert.Contains("error:", err, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Run_NoArguments_WritesUsageToStderr()
+    {
+        var (code, output, err) = Run();
+        Assert.Equal(2, code);
+        Assert.Empty(output);
+        Assert.StartsWith("Usage:", err, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Run_Help_WritesUsageToStdout()
+    {
+        var (code, output, _) = Run("--help");
+        Assert.Equal(0, code);
+        Assert.StartsWith("Usage:", output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("--version")]
+    [InlineData("-V")]
+    public void Run_Version_PrintsNameAndVersion(string flag)
+    {
+        var (code, output, _) = Run(flag);
+        Assert.Equal(0, code);
+        Assert.Matches(@"^dockerfile-dotnet-lint \d+\.\d+\.\d+", output);
+        Assert.DoesNotContain("+", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Guard_UnexpectedException_ReturnsThree()
+    {
+        using var stderr = new StringWriter();
+        var code = Cli.Guard(() => throw new InvalidOperationException("boom"), stderr);
+        Assert.Equal(3, code);
+        Assert.Contains("internal error: InvalidOperationException: boom", stderr.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Guard_IoException_ReturnsTwo()
+    {
+        using var stderr = new StringWriter();
+        var code = Cli.Guard(() => throw new IOException("x"), stderr);
+        Assert.Equal(2, code);
+        Assert.Contains("error: x", stderr.ToString(), StringComparison.Ordinal);
+    }
 }
