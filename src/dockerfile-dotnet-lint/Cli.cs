@@ -16,6 +16,9 @@ public static class Cli
         "  dockerfile-dotnet-lint rules\n" +
         "  dockerfile-dotnet-lint --version | -V\n";
 
+    /// <summary>Id of the diagnostic the parser reports; it has no rule class in <see cref="RuleRegistry"/>.</summary>
+    private const string ParseProblemId = "DNL000";
+
     /// <summary>
     /// Runs the CLI. Returns 0 when clean, 1 when findings reach the fail threshold, 2 on usage or I/O errors,
     /// and 3 on an unexpected internal error (reported on <paramref name="stderr"/>).
@@ -242,10 +245,25 @@ public static class Cli
             return Fail(stderr, "explain expects exactly one rule id.");
         }
 
-        var rule = RuleRegistry.Find(args[0]);
+        var id = NormalizeRuleId(args[0]);
+        if (id == ParseProblemId)
+        {
+            stdout.WriteLine($"{ParseProblemId}: Dockerfile parse problem");
+            stdout.WriteLine("Severity: error");
+            stdout.WriteLine();
+            stdout.WriteLine(
+                "Reported when the Dockerfile cannot be parsed: instructions before the first FROM, FROM without an " +
+                "image, unexpected tokens after the image, an invalid escape directive, or a file that ends inside a " +
+                "line continuation. These diagnostics come from the parser, not from a rule, and cannot be disabled " +
+                "because the other rules depend on a well-formed Dockerfile.");
+            return 0;
+        }
+
+        var rule = RuleRegistry.Find(id);
         if (rule is null)
         {
-            return Fail(stderr, $"Unknown rule '{args[0]}'. Run 'dockerfile-dotnet-lint rules' to list rules.");
+            var last = RuleRegistry.All[^1].Id;
+            return Fail(stderr, $"Unknown rule '{args[0]}'. Known rules: {ParseProblemId}-{last}. Run 'dockerfile-dotnet-lint rules' to list rules.");
         }
 
         stdout.WriteLine($"{rule.Id}: {rule.Title}");
@@ -253,6 +271,22 @@ public static class Cli
         stdout.WriteLine();
         stdout.WriteLine(rule.Explanation);
         return 0;
+    }
+
+    /// <summary>
+    /// Accepts <c>DNL003</c>, <c>dnl3</c>, <c>3</c> or <c>" dnl003 "</c> and returns the canonical <c>DNLnnn</c> form.
+    /// Input without one to three digits after an optional <c>DNL</c> prefix is returned unchanged.
+    /// </summary>
+    private static string NormalizeRuleId(string id)
+    {
+        var trimmed = id.Trim();
+        var digits = trimmed.StartsWith("DNL", StringComparison.OrdinalIgnoreCase) ? trimmed[3..] : trimmed;
+        if (digits.Length is >= 1 and <= 3 && digits.All(c => c is >= '0' and <= '9'))
+        {
+            return "DNL" + digits.PadLeft(3, '0');
+        }
+
+        return id;
     }
 
     private static int ListRules(TextWriter stdout)

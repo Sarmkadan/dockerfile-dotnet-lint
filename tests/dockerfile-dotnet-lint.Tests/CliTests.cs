@@ -137,6 +137,49 @@ public class CliTests
         Assert.StartsWith("DNL001:", output, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Explain_Dnl000_DescribesParseProblems()
+    {
+        var (code, output, _) = Run("explain", "DNL000");
+        Assert.Equal(0, code);
+        Assert.StartsWith("DNL000:", output, StringComparison.Ordinal);
+        Assert.Contains("Severity: error", output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("3")]
+    [InlineData("dnl3")]
+    [InlineData("DNL003")]
+    [InlineData(" dnl003 ")]
+    public void Explain_ShortIds_AreNormalised(string id)
+    {
+        var (code, output, _) = Run("explain", id);
+        Assert.Equal(0, code);
+        Assert.StartsWith("DNL003:", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Explain_UnknownId_ListsKnownRange()
+    {
+        var (code, _, err) = Run("explain", "DNL999");
+        Assert.Equal(2, code);
+        Assert.Contains("Known rules: DNL000-", err, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Explain_TooManyDigits_IsUnknown()
+    {
+        var (code, _, _) = Run("explain", "DNL0030");
+        Assert.Equal(2, code);
+    }
+
+    [Fact]
+    public void Explain_Empty_IsUnknown()
+    {
+        var (code, _, _) = Run("explain", "");
+        Assert.Equal(2, code);
+    }
+
     [Theory]
     [InlineData("explain", "DNL999")]
     [InlineData("check", "does-not-exist.Dockerfile")]
