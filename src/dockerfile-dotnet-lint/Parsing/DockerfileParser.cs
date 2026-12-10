@@ -244,24 +244,159 @@ public static partial class DockerfileParser
         }
     }
 
-    /// <summary>Expands <c>$VAR</c>, <c>${VAR}</c>, <c>${VAR:-default}</c> and <c>${VAR:+alt}</c>. Unknown variables are kept verbatim.</summary>
+    /// <summary>
+    /// Expands <c>$VAR</c>, <c>${VAR}</c>, <c>${VAR:-word}</c>, <c>${VAR-word}</c>, <c>${VAR:+word}</c> and
+    /// <c>${VAR+word}</c>. A key with a non-null value (even an empty one) is set; a missing key or a null
+    /// value (ARG without default) is unset and its plain references are kept verbatim. <c>:-</c> and <c>:+</c>
+    /// treat an empty value as unset, <c>-</c> and <c>+</c> only treat a null or missing value as unset. Words
+    /// are themselves substituted, and <c>\$</c> yields a literal <c>$</c>. Malformed references are copied unchanged.
+    /// </summary>
     public static string Substitute(string value, IReadOnlyDictionary<string, string?> scope)
     {
         ArgumentNullException.ThrowIfNull(value);
         ArgumentNullException.ThrowIfNull(scope);
-        return VariableRegex().Replace(value, m =>
+        if (value.IndexOf('$', StringComparison.Ordinal) < 0)
         {
-            var name = m.Groups["b"].Success ? m.Groups["b"].Value : m.Groups["n"].Value;
-            var op = m.Groups["op"].Value;
-            var word = m.Groups["w"].Value;
-            var has = scope.TryGetValue(name, out var v) && !string.IsNullOrEmpty(v);
-            return op switch
+            return value;
+        }
+
+        var sb = new StringBuilder(value.Length);
+        var i = 0;
+        while (i < value.Length)
+        {
+            var c = value[i];
+            if (c == '\\' && i + 1 < value.Length && value[i + 1] == '$')
             {
-                ":-" => has ? v! : word,
-                ":+" => has ? word : string.Empty,
-                _ => has ? v! : m.Value,
-            };
-        });
+                sb.Append('$');
+                i += 2;
+            }
+            else if (c != '$' || i + 1 >= value.Length)
+            {
+                sb.Append(c);
+                i++;
+            }
+            else if (value[i + 1] == '{')
+            {
+                i = SubstituteBraced(value, i, scope, sb);
+            }
+            else if (IsNameStart(value[i + 1]))
+            {
+                var end = NameEnd(value, i + 1);
+                if (scope.TryGetValue(value[(i + 1)..end], out var v) && v is not null)
+                {
+                    sb.Append(v);
+                }
+                else
+                {
+                    sb.Append(value, i, end - i);
+                }
+
+                i = end;
+            }
+            else
+            {
+                sb.Append(c);
+                i++;
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>Expands the <c>${...}</c> form starting at <paramref name="start"/> (the <c>$</c>) and returns the index after it.</summary>
+    private static int SubstituteBraced(string value, int start, IReadOnlyDictionary<string, string?> scope, StringBuilder sb)
+    {
+        var nameStart = start + 2;
+        if (nameStart >= value.Length || !IsNameStart(value[nameStart]))
+        {
+            sb.Append('$');
+            return start + 1;
+        }
+
+        var nameEnd = NameEnd(value, nameStart);
+        var name = value[nameStart..nameEnd];
+        if (nameEnd >= value.Length)
+        {
+            sb.Append('$');
+            return start + 1;
+        }
+
+        var isSet = scope.TryGetValue(name, out var current) && current is not null;
+        if (value[nameEnd] == '}')
+        {
+            if (isSet)
+            {
+                sb.Append(current);
+            }
+            else
+            {
+                sb.Append(value, start, nameEnd + 1 - start);
+            }
+
+            return nameEnd + 1;
+        }
+
+        var colon = value[nameEnd] == ':';
+        var opPos = colon ? nameEnd + 1 : nameEnd;
+        if (opPos >= value.Length || value[opPos] is not ('-' or '+'))
+        {
+            sb.Append('$');
+            return start + 1;
+        }
+
+        var wordStart = opPos + 1;
+        var close = FindClosingBrace(value, wordStart);
+        if (close < 0)
+        {
+            sb.Append('$');
+            return start + 1;
+        }
+
+        var word = Substitute(value[wordStart..close], scope);
+        var isNonEmpty = !string.IsNullOrEmpty(current);
+        var useValue = colon ? isNonEmpty : isSet;
+        if (value[opPos] == '-')
+        {
+            sb.Append(useValue ? current : word);
+        }
+        else if (useValue)
+        {
+            sb.Append(word);
+        }
+
+        return close + 1;
+    }
+
+    /// <summary>Returns the index of the <c>}</c> that closes a brace opened before <paramref name="from"/>, or -1.</summary>
+    private static int FindClosingBrace(string value, int from)
+    {
+        var depth = 1;
+        for (var j = from; j < value.Length; j++)
+        {
+            if (value[j] == '{')
+            {
+                depth++;
+            }
+            else if (value[j] == '}' && --depth == 0)
+            {
+                return j;
+            }
+        }
+
+        return -1;
+    }
+
+    private static bool IsNameStart(char c) => char.IsAsciiLetter(c) || c == '_';
+
+    private static int NameEnd(string value, int from)
+    {
+        var j = from;
+        while (j < value.Length && (char.IsAsciiLetterOrDigit(value[j]) || value[j] == '_'))
+        {
+            j++;
+        }
+
+        return j;
     }
 
     [GeneratedRegex(@"^#\s*([a-zA-Z]+)\s*=\s*(.*)$")]
@@ -269,7 +404,4 @@ public static partial class DockerfileParser
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex WhitespaceRegex();
-
-    [GeneratedRegex(@"\$\{(?<b>[A-Za-z_][A-Za-z0-9_]*)(?:(?<op>:[-+])(?<w>[^}]*))?\}|\$(?<n>[A-Za-z_][A-Za-z0-9_]*)")]
-    private static partial Regex VariableRegex();
 }

@@ -110,6 +110,83 @@ public class DockerfileParserTests
     }
 
     [Fact]
+    public void Substitute_EmptyValue_ExpandsToEmpty()
+    {
+        var scope = new Dictionary<string, string?> { ["EMPTY"] = "" };
+        Assert.Equal("ab", DockerfileParser.Substitute("a${EMPTY}b", scope));
+        Assert.Equal("a-b", DockerfileParser.Substitute("a$EMPTY-b", scope));
+    }
+
+    [Fact]
+    public void Substitute_DeclaredWithoutDefault_StaysVerbatim()
+    {
+        var scope = new Dictionary<string, string?> { ["DECL"] = null };
+        Assert.Equal("$DECL", DockerfileParser.Substitute("$DECL", scope));
+    }
+
+    [Fact]
+    public void Substitute_ColonlessOperators()
+    {
+        var scope = new Dictionary<string, string?> { ["EMPTY"] = "" };
+        Assert.Equal("|d|alt|", DockerfileParser.Substitute("${EMPTY-d}|${MISSING-d}|${EMPTY+alt}|${MISSING+alt}", scope));
+    }
+
+    [Fact]
+    public void Substitute_NestedDefault()
+    {
+        var scope = new Dictionary<string, string?> { ["SET"] = "v" };
+        Assert.Equal("v", DockerfileParser.Substitute("${MISSING:-${SET}}", scope));
+    }
+
+    [Fact]
+    public void Substitute_EscapedDollar()
+    {
+        var scope = new Dictionary<string, string?> { ["SET"] = "v" };
+        Assert.Equal("$SET", DockerfileParser.Substitute("\\$SET", scope));
+    }
+
+    [Theory]
+    [InlineData("${SET")]
+    [InlineData("$")]
+    [InlineData("$1")]
+    [InlineData("${}")]
+    public void Substitute_Malformed_DoesNotThrow(string input)
+    {
+        var scope = new Dictionary<string, string?> { ["SET"] = "v" };
+        Assert.Equal(input, DockerfileParser.Substitute(input, scope));
+    }
+
+    [Fact]
+    public void Substitute_RandomInput_NeverThrows()
+    {
+        const string alphabet = "${}:-+\\a_1";
+        var scope = new Dictionary<string, string?> { ["a"] = "", ["a_1"] = "x", ["n"] = null };
+        var random = new Random(1234);
+        for (var i = 0; i < 2000; i++)
+        {
+            var chars = new char[random.Next(0, 24)];
+            for (var j = 0; j < chars.Length; j++)
+            {
+                chars[j] = alphabet[random.Next(alphabet.Length)];
+            }
+
+            var input = new string(chars);
+            var result = DockerfileParser.Substitute(input, scope);
+            if (!input.Contains('$', StringComparison.Ordinal))
+            {
+                Assert.Equal(input, result);
+            }
+        }
+    }
+
+    [Fact]
+    public void Parse_EmptyEnv_IsSubstituted()
+    {
+        var df = DockerfileParser.Parse("FROM alpine:3.20\nENV A=\"\"\nENV B=x${A}y\n");
+        Assert.Equal("xy", df.Stages[0].Env["B"]);
+    }
+
+    [Fact]
     public void Instruction_ExecFormAndFlags_AreTokenised()
     {
         var df = DockerfileParser.Parse("FROM alpine:3.20\nCOPY --from=build --chown=app:app /out ./\nCMD [\"dotnet\", \"App.dll\"]\n");
