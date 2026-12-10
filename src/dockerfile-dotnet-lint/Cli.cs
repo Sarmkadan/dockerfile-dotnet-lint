@@ -10,7 +10,7 @@ public static class Cli
 {
     private const string Usage =
         "Usage:\n" +
-        "  dockerfile-dotnet-lint check <Dockerfile> [--project <csproj>]... [--format text|json|sarif] [--fail-on error|warning|info]\n" +
+        "  dockerfile-dotnet-lint check <Dockerfile> [--project <csproj>]... [--format text|json|sarif] [--fail-on error|warning|info|none]\n" +
         "  dockerfile-dotnet-lint explain <ruleId>\n" +
         "  dockerfile-dotnet-lint rules\n";
 
@@ -47,32 +47,84 @@ public static class Cli
     {
         string? file = null;
         var format = "text";
-        var failOn = Severity.Warning;
+        Severity? failOn = Severity.Warning;
         var projects = new List<string>();
-        for (var i = 0; i < args.Length; i++)
+        var tokens = ExpandEqualsForm(args);
+        var endOfOptions = false;
+        for (var i = 0; i < tokens.Count; i++)
         {
-            switch (args[i])
+            var arg = tokens[i];
+            if (!endOfOptions && arg == "--")
             {
-                case "--project" or "-p" when i + 1 < args.Length:
-                    projects.Add(args[++i]);
-                    break;
-                case "--format" or "-f" when i + 1 < args.Length:
-                    format = args[++i];
-                    break;
-                case "--fail-on" when i + 1 < args.Length:
-                    if (!Enum.TryParse(args[++i], ignoreCase: true, out failOn))
+                endOfOptions = true;
+                continue;
+            }
+
+            if (!endOfOptions && arg is "-h" or "--help")
+            {
+                stdout.Write(Usage);
+                return 0;
+            }
+
+            switch (endOfOptions ? null : arg)
+            {
+                case "--project" or "-p":
+                {
+                    var value = NextValue(tokens, ref i);
+                    if (value is null)
                     {
-                        return Fail(stderr, $"Invalid --fail-on value '{args[i]}'.");
+                        return Fail(stderr, $"Option '{arg}' requires a value.");
+                    }
+
+                    projects.Add(value);
+                    break;
+                }
+                case "--format" or "-f":
+                {
+                    var value = NextValue(tokens, ref i);
+                    if (value is null)
+                    {
+                        return Fail(stderr, $"Option '{arg}' requires a value.");
+                    }
+
+                    format = value.ToLowerInvariant();
+                    break;
+                }
+                case "--fail-on":
+                {
+                    var value = NextValue(tokens, ref i);
+                    if (value is null)
+                    {
+                        return Fail(stderr, $"Option '{arg}' requires a value.");
+                    }
+
+                    switch (value.ToLowerInvariant())
+                    {
+                        case "error":
+                            failOn = Severity.Error;
+                            break;
+                        case "warning":
+                            failOn = Severity.Warning;
+                            break;
+                        case "info":
+                            failOn = Severity.Info;
+                            break;
+                        case "none":
+                            failOn = null;
+                            break;
+                        default:
+                            return Fail(stderr, $"Invalid --fail-on value '{value}'.");
                     }
 
                     break;
+                }
                 default:
-                    if (args[i].StartsWith('-') || file is not null)
+                    if (!endOfOptions && arg.StartsWith('-') || file is not null)
                     {
-                        return Fail(stderr, $"Unexpected argument '{args[i]}'.");
+                        return Fail(stderr, $"Unexpected argument '{arg}'.");
                     }
 
-                    file = args[i];
+                    file = arg;
                     break;
             }
         }
@@ -99,7 +151,45 @@ public static class Cli
             stdout.WriteLine();
         }
 
-        return diagnostics.Any(d => d.Severity >= failOn) ? 1 : 0;
+        return failOn is { } threshold && diagnostics.Any(d => d.Severity >= threshold) ? 1 : 0;
+    }
+
+    /// <summary>Splits <c>--name=value</c> arguments into two elements; arguments after <c>--</c> are left untouched.</summary>
+    private static List<string> ExpandEqualsForm(string[] args)
+    {
+        var tokens = new List<string>(args.Length);
+        var endOfOptions = false;
+        foreach (var arg in args)
+        {
+            if (arg == "--")
+            {
+                endOfOptions = true;
+            }
+
+            var eq = arg.IndexOf('=');
+            if (!endOfOptions && arg.StartsWith("--", StringComparison.Ordinal) && eq > 2)
+            {
+                tokens.Add(arg[..eq]);
+                tokens.Add(arg[(eq + 1)..]);
+            }
+            else
+            {
+                tokens.Add(arg);
+            }
+        }
+
+        return tokens;
+    }
+
+    /// <summary>Returns the argument after <paramref name="index"/> and advances <paramref name="index"/> to it, or null when there is none.</summary>
+    private static string? NextValue(List<string> tokens, ref int index)
+    {
+        if (index + 1 >= tokens.Count)
+        {
+            return null;
+        }
+
+        return tokens[++index];
     }
 
     private static int Explain(string[] args, TextWriter stdout, TextWriter stderr)

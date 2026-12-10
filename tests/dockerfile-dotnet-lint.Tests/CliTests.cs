@@ -65,6 +65,71 @@ public class CliTests
     }
 
     [Fact]
+    public void Check_FailOnNumeric_IsRejected()
+    {
+        var (code, _, err) = Run("check", TestUtil.Fixture("bad", "Dockerfile"), "--fail-on", "7");
+        Assert.Equal(2, code);
+        Assert.Contains("Invalid --fail-on value '7'", err, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Check_FailOnList_IsRejected()
+    {
+        var (code, _, _) = Run("check", TestUtil.Fixture("bad", "Dockerfile"), "--fail-on", "info,error");
+        Assert.Equal(2, code);
+    }
+
+    [Fact]
+    public void Check_FailOnNone_ExitsZero()
+    {
+        var (code, output, _) = Run("check", TestUtil.Fixture("bad", "Dockerfile"), "--fail-on", "none");
+        Assert.Equal(0, code);
+        Assert.Contains("DNL001", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Check_OptionWithoutValue_ReportsMissingValue()
+    {
+        var (code, _, err) = Run("check", TestUtil.Fixture("bad", "Dockerfile"), "--project");
+        Assert.Equal(2, code);
+        Assert.Contains("requires a value", err, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Check_EqualsForm_IsAccepted()
+    {
+        var (code, output, _) = Run("check", TestUtil.Fixture("bad", "Dockerfile"), "--format=json");
+        Assert.Equal(1, code);
+        using var doc = JsonDocument.Parse(output);
+        Assert.Equal(JsonValueKind.Array, doc.RootElement.ValueKind);
+    }
+
+    [Fact]
+    public void Check_FormatIsCaseInsensitive()
+    {
+        var (_, output, _) = Run("check", TestUtil.Fixture("bad", "Dockerfile"), "--format", "JSON");
+        using var doc = JsonDocument.Parse(output);
+        Assert.Equal(JsonValueKind.Array, doc.RootElement.ValueKind);
+    }
+
+    [Fact]
+    public void Check_Help_PrintsUsageAndExitsZero()
+    {
+        var (code, output, _) = Run("check", "--help");
+        Assert.Equal(0, code);
+        Assert.StartsWith("Usage:", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Check_DoubleDash_AllowsDashPrefixedFile()
+    {
+        var (code, _, err) = Run("check", "--", "-missing.Dockerfile");
+        Assert.Equal(2, code);
+        Assert.Contains("not found", err, StringComparison.Ordinal);
+        Assert.DoesNotContain("Unexpected argument", err, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Explain_KnownRule_PrintsExplanation()
     {
         var (code, output, _) = Run("explain", "dnl001");
