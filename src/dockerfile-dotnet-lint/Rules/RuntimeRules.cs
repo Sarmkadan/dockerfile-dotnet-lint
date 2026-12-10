@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using DockerfileDotnetLint.Parsing;
 
@@ -220,10 +221,10 @@ public sealed partial class PortMismatchRule : DockerRule
             yield break;
         }
 
+        var scope = Scope(final);
         var exposed = final.OfKindInherited("EXPOSE")
             .SelectMany(e => e.Tokens)
-            .Select(t => int.TryParse(t.Split('/')[0], NumberStyles.None, CultureInfo.InvariantCulture, out var p) ? p : -1)
-            .Where(p => p > 0)
+            .SelectMany(t => ExposedPorts(DockerfileParser.Substitute(t, scope)))
             .ToHashSet();
         if (exposed.Count == 0)
         {
@@ -241,24 +242,65 @@ public sealed partial class PortMismatchRule : DockerRule
             line, final);
     }
 
-    internal static HashSet<int> ListeningPorts(Stage stage, out string source)
+    /// <summary>
+    /// Expands one EXPOSE token into port numbers. Accepts <c>8080</c>, <c>8080/tcp</c> and ranges such as
+    /// <c>8080-8090</c>; anything still containing an unresolved variable yields nothing.
+    /// </summary>
+    private static IEnumerable<int> ExposedPorts(string token)
     {
-        var ports = new HashSet<int>();
-        if (stage.Env.TryGetValue("ASPNETCORE_URLS", out var urls))
+        var spec = token.Split('/')[0];
+        var dash = spec.IndexOf('-', StringComparison.Ordinal);
+        if (dash < 0)
         {
-            source = "ASPNETCORE_URLS";
-            foreach (Match m in UrlPortRegex().Matches(urls))
+            if (TryParsePort(spec, out var single))
             {
-                ports.Add(int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture));
+                yield return single;
             }
 
+            yield break;
+        }
+
+        if (TryParsePort(spec[..dash], out var low) && TryParsePort(spec[(dash + 1)..], out var high) && low <= high)
+        {
+            for (var port = low; port <= high; port++)
+            {
+                yield return port;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Returns the ports Kestrel listens on in the stage, in Kestrel's precedence order: a command-line <c>--urls</c>,
+    /// then <c>ASPNETCORE_URLS</c>, then <c>DOTNET_URLS</c>, then <c>ASPNETCORE_HTTP(S)_PORTS</c>, then the image default.
+    /// An unresolved URL setting yields no ports, so nothing is reported for it.
+    /// </summary>
+    internal static HashSet<int> ListeningPorts(Stage stage, out string source)
+    {
+        var scope = Scope(stage);
+        var ports = new HashSet<int>();
+
+        if (CommandLineUrls(stage, scope) is { } commandLine)
+        {
+            source = "--urls";
+            AddUrlPorts(commandLine, ports);
             return ports;
+        }
+
+        foreach (var key in new[] { "ASPNETCORE_URLS", "DOTNET_URLS" })
+        {
+            var urls = Resolve(stage, key, scope);
+            if (!string.IsNullOrWhiteSpace(urls))
+            {
+                source = key;
+                AddUrlPorts(urls, ports);
+                return ports;
+            }
         }
 
         var found = false;
         foreach (var key in new[] { "ASPNETCORE_HTTP_PORTS", "ASPNETCORE_HTTPS_PORTS" })
         {
-            if (stage.Env.TryGetValue(key, out var list))
+            if (Resolve(stage, key, scope) is { } list)
             {
                 found = true;
                 foreach (var part in list.Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -286,6 +328,104 @@ public sealed partial class PortMismatchRule : DockerRule
         return ports;
     }
 
-    [GeneratedRegex(@":(\d+)(?=/|;|$)")]
-    private static partial Regex UrlPortRegex();
+    /// <summary>Adds the port of each <c>scheme://host[:port]</c> entry in a ';'-separated URL list.</summary>
+    private static void AddUrlPorts(string urls, HashSet<int> ports)
+    {
+        foreach (var url in urls.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var match = UrlRegex().Match(url);
+            if (!match.Success)
+            {
+                continue;
+            }
+
+            if (match.Groups["port"].Success)
+            {
+                if (TryParsePort(match.Groups["port"].Value, out var explicitPort))
+                {
+                    ports.Add(explicitPort);
+                }
+            }
+            else
+            {
+                // Kestrel defaults to 80 for http and 443 for https when the URL has no explicit port.
+                ports.Add(string.Equals(match.Groups["scheme"].Value, "https", StringComparison.OrdinalIgnoreCase) ? 443 : 80);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Finds the effective <c>--urls</c> value in the stage's ENTRYPOINT and CMD (exec or shell form). The last occurrence
+    /// wins, as it does on the command line. Returns null when neither sets it.
+    /// </summary>
+    private static string? CommandLineUrls(Stage stage, IReadOnlyDictionary<string, string?> scope)
+    {
+        var words = new List<string>();
+        if (stage.OfKindInherited("ENTRYPOINT").LastOrDefault() is { } entrypoint)
+        {
+            words.AddRange(Words(entrypoint));
+        }
+
+        if (stage.OfKindInherited("CMD").LastOrDefault() is { } cmd)
+        {
+            words.AddRange(Words(cmd));
+        }
+
+        string? urls = null;
+        for (var i = 0; i < words.Count; i++)
+        {
+            if (words[i] == "--urls" && i + 1 < words.Count)
+            {
+                urls = words[++i];
+            }
+            else if (words[i]?.StartsWith("--urls=", StringComparison.Ordinal) == true)
+            {
+                urls = words[i]["--urls=".Length..];
+            }
+        }
+
+        return urls is null ? null : DockerfileParser.Substitute(urls.Trim('"', '\''), scope);
+    }
+
+    /// <summary>Splits an exec-form JSON array into its strings, or falls back to shell-form tokens.</summary>
+    private static IEnumerable<string> Words(Instruction instruction)
+    {
+        var text = instruction.Arguments.Trim();
+        if (text.StartsWith('['))
+        {
+            try
+            {
+                return JsonSerializer.Deserialize<List<string>>(text) ?? [];
+            }
+            catch (JsonException)
+            {
+                // Not a JSON array after all; treat it as shell form below.
+            }
+        }
+
+        return instruction.Tokens;
+    }
+
+    /// <summary>Returns the value of an ENV key with variables expanded, or null when the key is not set.</summary>
+    private static string? Resolve(Stage stage, string name, IReadOnlyDictionary<string, string?> scope) =>
+        stage.Env.TryGetValue(name, out var raw) ? DockerfileParser.Substitute(raw, scope) : null;
+
+    /// <summary>ARG values visible in the stage, overridden by ENV values, as used for variable expansion.</summary>
+    private static Dictionary<string, string?> Scope(Stage stage)
+    {
+        var scope = new Dictionary<string, string?>(stage.Args, StringComparer.Ordinal);
+        foreach (var (name, value) in stage.Env)
+        {
+            scope[name] = value;
+        }
+
+        return scope;
+    }
+
+    /// <summary>Parses a TCP port in 1..65535 without a sign or surrounding text.</summary>
+    private static bool TryParsePort(string text, out int port) =>
+        int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out port) && port is >= 1 and <= 65535;
+
+    [GeneratedRegex(@"^(?<scheme>https?)://(?:\[[^\]]*\]|[^/:\s]*)(?::(?<port>\d+))?(?=/|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex UrlRegex();
 }
