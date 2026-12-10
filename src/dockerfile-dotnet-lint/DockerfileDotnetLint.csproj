@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>DockerfileDotnetLint</RootNamespace>
+    <AssemblyName>DockerfileDotnetLint</AssemblyName>
+    <IsPackable>true</IsPackable>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>dockerfile-dotnet-lint</ToolCommandName>
+
+    <PackageId>DockerfileDotnetLint</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>Vladyslav Zaiets</Authors>
+    <Description>A Dockerfile linter for .NET images: SDK images in the final stage, root users, restore cache busting, floating tags.</Description>
+    <PackageTags>docker;dockerfile;lint;dotnet;aspnetcore;containers</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RepositoryType>git</RepositoryType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DockerfileDotnetLint.Tests" />
+  </ItemGroup>
+
+</Project>

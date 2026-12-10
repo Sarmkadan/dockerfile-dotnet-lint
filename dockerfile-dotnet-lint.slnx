@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/" />
+  <Folder Name="/src/dockerfile-dotnet-lint/">
+    <Project Path="src/dockerfile-dotnet-lint/DockerfileDotnetLint.csproj" />
+  </Folder>
+  <Folder Name="/tests/" />
+  <Folder Name="/tests/dockerfile-dotnet-lint.Tests/">
+    <Project Path="tests/dockerfile-dotnet-lint.Tests/DockerfileDotnetLint.Tests.csproj" />
+  </Folder>
+</Solution>
