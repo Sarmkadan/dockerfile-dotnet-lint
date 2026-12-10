@@ -31,11 +31,36 @@ public static class DiagnosticFormatter
         var sb = new StringBuilder();
         foreach (var d in diagnostics)
         {
-            sb.Append(CultureInfo.InvariantCulture, $"{path}:{d.Line}: {d.Severity.ToString().ToLowerInvariant()} {d.RuleId}: {d.Message}").Append('\n');
+            sb.Append(CultureInfo.InvariantCulture, $"{Sanitize(path)}:{d.Line}: {d.Severity.ToString().ToLowerInvariant()} {d.RuleId}: {Sanitize(d.Message)}").Append('\n');
         }
 
         sb.Append(diagnostics.Count == 0 ? "No problems found." : $"{diagnostics.Count} problem(s) found.").Append('\n');
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// Replaces control characters and bidi overrides/isolates with <c>\uXXXX</c> so untrusted Dockerfile text
+    /// cannot inject terminal escape sequences or visually reorder a line. Returns the input instance when nothing changes.
+    /// </summary>
+    private static string Sanitize(string value)
+    {
+        StringBuilder? sb = null;
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            var needsEscape = char.IsControl(c) || (c >= '‪' && c <= '‮') || (c >= '⁦' && c <= '⁩');
+            if (needsEscape)
+            {
+                sb ??= new StringBuilder(value.Length + 16).Append(value, 0, i);
+                sb.Append("\\u").Append(((int)c).ToString("X4", CultureInfo.InvariantCulture));
+            }
+            else
+            {
+                sb?.Append(c);
+            }
+        }
+
+        return sb?.ToString() ?? value;
     }
 
     /// <summary>Renders a JSON array of diagnostics.</summary>
