@@ -101,29 +101,94 @@ public sealed partial class CopyBeforeRestoreRule : DockerRule
     {
         foreach (var stage in context.Dockerfile.Stages)
         {
-            Parsing.Instruction? broadCopy = null;
+            Parsing.Instruction? firstContentCopy = null;
             foreach (var instruction in stage.Instructions)
             {
-                if (instruction.Keyword is "COPY" or "ADD" && instruction.GetFlag("from") is null)
+                if (instruction.Keyword is "COPY" or "ADD")
                 {
-                    var tokens = instruction.PositionalTokens;
-                    if (tokens.Count >= 2 && tokens.Take(tokens.Count - 1).Any(t => t is "." or "./" or "*"))
+                    if (firstContentCopy is null && CopiesContent(instruction))
                     {
-                        broadCopy ??= instruction;
+                        firstContentCopy = instruction;
                     }
                 }
-                else if (instruction.Keyword == "RUN" && broadCopy is not null && RestoreRegex().IsMatch(instruction.Arguments))
+                else if (instruction.Keyword == "RUN" && RestoresPackages(instruction))
                 {
-                    yield return Report($"COPY on line {broadCopy.Line} copies the whole context before 'dotnet restore' on line {instruction.Line}; copy project files first.",
-                        broadCopy.Line, stage);
+                    // Only the first restore step matters: later restores run against a cache that is already populated.
+                    if (firstContentCopy is not null)
+                    {
+                        yield return Report($"COPY on line {firstContentCopy.Line} copies source content before the restore on line {instruction.Line}; copy project files first.",
+                            firstContentCopy.Line, stage);
+                    }
+
                     break;
                 }
             }
         }
     }
 
+    /// <summary>Returns true when a local COPY/ADD brings in anything other than project-only files.</summary>
+    private static bool CopiesContent(Parsing.Instruction instruction)
+    {
+        if (instruction.GetFlag("from") is not null)
+        {
+            return false;
+        }
+
+        var tokens = instruction.PositionalTokens;
+        return tokens.Count >= 2 && tokens.Take(tokens.Count - 1).Any(IsContentSource);
+    }
+
+    private static bool IsContentSource(string source)
+    {
+        // ADD from a URL does not read the build context.
+        if (source.Contains("://", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        // A directory may hold sources, so it is content regardless of its name.
+        if (source.EndsWith('/'))
+        {
+            return true;
+        }
+
+        var name = source[(source.LastIndexOf('/') + 1)..];
+        return !ProjectOnlyNameRegex().IsMatch(name);
+    }
+
+    /// <summary>Returns true when the RUN executes a restore explicitly or implicitly (build/publish/test/run/pack without --no-restore).</summary>
+    private static bool RestoresPackages(Parsing.Instruction run)
+    {
+        var command = run.IsExecForm ? string.Join(' ', run.Tokens) : run.Arguments;
+        foreach (var segment in CommandSeparatorRegex().Split(command))
+        {
+            if (ExplicitRestoreRegex().IsMatch(segment))
+            {
+                return true;
+            }
+
+            if (ImplicitRestoreRegex().IsMatch(segment) && !segment.Contains("--no-restore", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Project-only names: project and solution files, Directory.*.props/targets, NuGet.config, lock file, global.json.
+    // Glob sources such as "*.csproj" or "*.sln*" are matched literally, so "*" alone is content.
+    [GeneratedRegex(@"^(?:.*\.(?:cs|fs|vb)proj|.*\.sln[a-z*]*|Directory\..*\.(?:props|targets)|NuGet\.config|packages\.lock\.json|global\.json)$")]
+    private static partial Regex ProjectOnlyNameRegex();
+
+    [GeneratedRegex(@"\s*(?:&&|\|\||;|\|)\s*")]
+    private static partial Regex CommandSeparatorRegex();
+
     [GeneratedRegex(@"\bdotnet\s+restore\b")]
-    private static partial Regex RestoreRegex();
+    private static partial Regex ExplicitRestoreRegex();
+
+    [GeneratedRegex(@"\bdotnet\s+(?:build|publish|run|test|pack)\b")]
+    private static partial Regex ImplicitRestoreRegex();
 }
 
 /// <summary>DNL011: a self-contained app runs on a framework-dependent base image.</summary>

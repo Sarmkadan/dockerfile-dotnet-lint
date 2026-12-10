@@ -39,6 +39,40 @@ public class RuleTests
         Assert.DoesNotContain("DNL003", Ids("FROM mcr.microsoft.com/dotnet/sdk:8.0\nCOPY *.csproj .\nRUN dotnet restore\nCOPY . .\nRUN dotnet publish\n"));
     }
 
+    [Theory]
+    [InlineData("COPY . .\nRUN dotnet restore", true)]
+    [InlineData("COPY src/ src/\nRUN dotnet restore src/App/App.csproj", true)]
+    [InlineData("COPY src/App/App.csproj src/App/\nCOPY src/ src/\nRUN dotnet restore src/App/App.csproj", true)]
+    [InlineData("COPY . .\nRUN dotnet publish App.csproj", true)]
+    [InlineData("COPY . .\nRUN [\"dotnet\", \"publish\", \"App.csproj\"]", true)]
+    [InlineData("COPY . .\nRUN dotnet build --no-restore && dotnet publish App.csproj", true)]
+    [InlineData("COPY src/ src/\nWORKDIR /src\nRUN dotnet restore", true)]
+    [InlineData("COPY *.sln ./\nCOPY src/*.cs src/\nRUN dotnet restore", true)]
+    [InlineData("COPY [\"src/App/App.csproj\", \"src/App/\"]\nRUN dotnet restore src/App/App.csproj", false)]
+    [InlineData("COPY src/App/App.csproj src/App/\nRUN dotnet restore src/App/App.csproj", false)]
+    [InlineData("COPY *.csproj Directory.Build.props Directory.Packages.props NuGet.config global.json packages.lock.json ./\nRUN dotnet restore", false)]
+    [InlineData("COPY *.sln* ./\nCOPY src/App/*.csproj src/App/\nRUN dotnet publish --no-restore", false)]
+    [InlineData("COPY *.csproj ./\nRUN dotnet publish", false)]
+    [InlineData("RUN dotnet restore\nCOPY . .\nRUN dotnet publish --no-restore", false)]
+    [InlineData("COPY . .\nRUN dotnet publish --no-restore App.csproj", false)]
+    [InlineData("COPY . .\nRUN dotnet tool restore", false)]
+    [InlineData("COPY --from=build /out /app\nRUN dotnet restore", false)]
+    [InlineData("ADD https://example.com/Api.csproj /src/\nRUN dotnet restore", false)]
+    [InlineData("COPY . .", false)]
+    public void Dnl003_ContentCopyBeforeRestore(string body, bool expected)
+    {
+        Assert.Equal(expected, Ids($"FROM mcr.microsoft.com/dotnet/sdk:8.0\n{body}\n").Contains("DNL003"));
+    }
+
+    [Fact]
+    public void Dnl003_ReportsFirstContentCopy_AndRestoreLine()
+    {
+        const string df = "FROM mcr.microsoft.com/dotnet/sdk:8.0\nCOPY src/App/App.csproj src/App/\nCOPY src/ src/\nRUN dotnet restore\n";
+        var diag = Assert.Single(Lint(df), d => d.RuleId == "DNL003");
+        Assert.Equal(3, diag.Line);
+        Assert.Contains("line 4", diag.Message);
+    }
+
     [Fact]
     public void Dnl004_MissingUser_SkipsChiseledImages()
     {
