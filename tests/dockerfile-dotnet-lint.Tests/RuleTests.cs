@@ -205,6 +205,32 @@ public class RuleTests
     }
 
     [Fact]
+    public void Dnl008_GranularVariables_AllZero_IsClean()
+    {
+        Assert.DoesNotContain("DNL008", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\nENV DOTNET_EnableDiagnostics_IPC=0 DOTNET_EnableDiagnostics_Debugger=0 COMPlus_EnableDiagnostics_Profiler=0\n"));
+    }
+
+    [Fact]
+    public void Dnl008_OnlyIpcZero_IsReportedWithHint()
+    {
+        var diagnostics = Lint("FROM mcr.microsoft.com/dotnet/aspnet:8.0\nENV DOTNET_EnableDiagnostics_IPC=0\n");
+        var diagnostic = Assert.Single(diagnostics, d => d.RuleId == "DNL008");
+        Assert.Contains("DOTNET_EnableDiagnostics_IPC, _Debugger and _Profiler to 0", diagnostic.Message);
+    }
+
+    [Fact]
+    public void Dnl008_CompPlusPrefix_IsAccepted()
+    {
+        Assert.DoesNotContain("DNL008", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\nENV COMPlus_EnableDiagnostics_IPC=0 COMPlus_EnableDiagnostics_Debugger=0 COMPlus_EnableDiagnostics_Profiler=0\n"));
+    }
+
+    [Fact]
+    public void Dnl008_QuotedZero_IsAccepted()
+    {
+        Assert.DoesNotContain("DNL008", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\nENV DOTNET_EnableDiagnostics=\"0\"\n"));
+    }
+
+    [Fact]
     public void Dnl002_IgnoresFrameworkImages()
     {
         Assert.DoesNotContain("DNL002", Ids("FROM mcr.microsoft.com/dotnet/framework/aspnet:4.8\n", Project("net8.0")));

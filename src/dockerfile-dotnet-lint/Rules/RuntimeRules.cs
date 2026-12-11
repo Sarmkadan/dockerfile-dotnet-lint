@@ -134,7 +134,11 @@ public sealed class DotnetEnvHardeningRule : DockerRule
     /// <inheritdoc />
     public override string Explanation =>
         "By default the runtime opens a diagnostics IPC socket that allows attaching debuggers and profilers and needs a " +
-        "writable /tmp. Set 'ENV DOTNET_EnableDiagnostics=0' in production images (and DOTNET_CLI_TELEMETRY_OPTOUT=1 in SDK stages).";
+        "writable /tmp. Set 'ENV DOTNET_EnableDiagnostics=0' in production images, or set the granular " +
+        "DOTNET_EnableDiagnostics_IPC, _Debugger and _Profiler to 0 (all three are required; the COMPlus_ prefix is " +
+        "accepted too). Set DOTNET_CLI_TELEMETRY_OPTOUT=1 in SDK stages.";
+
+    private static readonly string[] GranularSuffixes = ["IPC", "Debugger", "Profiler"];
 
     /// <inheritdoc />
     public override IEnumerable<Diagnostic> Check(LintContext context)
@@ -145,13 +149,32 @@ public sealed class DotnetEnvHardeningRule : DockerRule
             yield break;
         }
 
-        var value = final.Env.GetValueOrDefault("DOTNET_EnableDiagnostics");
-        var legacyValue = final.Env.GetValueOrDefault("COMPlus_EnableDiagnostics");
-        if (value != "0" && legacyValue != "0")
+        if (IsDisabled(final))
         {
-            yield return Report("Final stage does not set DOTNET_EnableDiagnostics=0.", final.From.Line, final);
+            yield break;
         }
+
+        var hint = GranularSuffixes.Any(suffix => GranularValue(final, suffix) is not null)
+            ? " (or set DOTNET_EnableDiagnostics_IPC, _Debugger and _Profiler to 0)"
+            : string.Empty;
+        yield return Report("Final stage does not set DOTNET_EnableDiagnostics=0." + hint, final.From.Line, final);
     }
+
+    private static bool IsDisabled(Stage final)
+    {
+        if (final.Env.GetValueOrDefault("DOTNET_EnableDiagnostics") == "0"
+            || final.Env.GetValueOrDefault("COMPlus_EnableDiagnostics") == "0")
+        {
+            return true;
+        }
+
+        return GranularSuffixes.All(suffix => GranularValue(final, suffix) == "0");
+    }
+
+    // The runtime reads DOTNET_ first and falls back to COMPlus_ only when the DOTNET_ variable is unset.
+    private static string? GranularValue(Stage final, string suffix) =>
+        final.Env.GetValueOrDefault("DOTNET_EnableDiagnostics_" + suffix)
+        ?? final.Env.GetValueOrDefault("COMPlus_EnableDiagnostics_" + suffix);
 }
 
 /// <summary>DNL009: HEALTHCHECK relies on curl or wget in an image that does not contain them.</summary>
