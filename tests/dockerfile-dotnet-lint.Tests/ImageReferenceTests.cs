@@ -27,4 +27,19 @@ public class ImageReferenceTests
         Assert.Equal("runtime-deps", image.Flavor);
         Assert.Equal(new Version(9, 0), image.TagVersion);
     }
+
+    [Theory]
+    [InlineData("mcr.microsoft.com/dotnet/aspnet:8.0", true, false, true)]
+    [InlineData("mcr.microsoft.com/dotnet/nightly/sdk:10.0-preview", true, false, true)]
+    [InlineData("mcr.microsoft.com/dotnet/framework/aspnet:4.8", false, true, false)]
+    [InlineData("mcr.microsoft.com/dotnet/monitor:8", true, false, false)]
+    [InlineData("mcr.microsoft.com/powershell:7.4", false, false, false)]
+    [InlineData("docker.io/library/dotnet/aspnet:8.0", false, false, false)]
+    public void Classification_DotnetFamilies(string image, bool isDotnet, bool isDotnetFramework, bool isDotnetAppImage)
+    {
+        var reference = ImageReference.Parse(image);
+        Assert.Equal(isDotnet, reference.IsDotnet);
+        Assert.Equal(isDotnetFramework, reference.IsDotnetFramework);
+        Assert.Equal(isDotnetAppImage, reference.IsDotnetAppImage);
+    }
 }

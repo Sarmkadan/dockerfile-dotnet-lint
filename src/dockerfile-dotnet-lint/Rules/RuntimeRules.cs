@@ -140,13 +140,14 @@ public sealed class DotnetEnvHardeningRule : DockerRule
     public override IEnumerable<Diagnostic> Check(LintContext context)
     {
         var final = context.Dockerfile.FinalStage;
-        if (!IsDotnetFinal(final) || final!.Image.Flavor == "sdk")
+        if (final is null || !final.Image.IsDotnetAppImage || final.Image.Flavor == "sdk")
         {
             yield break;
         }
 
         var value = final.Env.GetValueOrDefault("DOTNET_EnableDiagnostics");
-        if (value != "0")
+        var legacyValue = final.Env.GetValueOrDefault("COMPlus_EnableDiagnostics");
+        if (value != "0" && legacyValue != "0")
         {
             yield return Report("Final stage does not set DOTNET_EnableDiagnostics=0.", final.From.Line, final);
         }

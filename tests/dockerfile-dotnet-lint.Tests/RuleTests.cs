@@ -164,6 +164,25 @@ public class RuleTests
     }
 
     [Fact]
+    public void Dnl008_SkipsFrameworkAndToolImages()
+    {
+        Assert.DoesNotContain("DNL008", Ids("FROM mcr.microsoft.com/dotnet/framework/aspnet:4.8\n"));
+        Assert.DoesNotContain("DNL008", Ids("FROM mcr.microsoft.com/dotnet/monitor:8\n"));
+    }
+
+    [Fact]
+    public void Dnl008_AcceptsLegacyComPlusVariable()
+    {
+        Assert.DoesNotContain("DNL008", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\nENV COMPlus_EnableDiagnostics=0\n"));
+    }
+
+    [Fact]
+    public void Dnl002_IgnoresFrameworkImages()
+    {
+        Assert.DoesNotContain("DNL002", Ids("FROM mcr.microsoft.com/dotnet/framework/aspnet:4.8\n", Project("net8.0")));
+    }
+
+    [Fact]
     public void Dnl009_CurlHealthcheckOnChiseled_IsReported()
     {
         const string hc = "HEALTHCHECK --interval=30s CMD curl -f http://localhost:8080/health || exit 1\n";

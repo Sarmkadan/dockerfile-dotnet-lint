@@ -10,8 +10,14 @@ public sealed partial record ImageReference(string Raw, string? Registry, string
     /// <summary>Gets a value indicating whether the image comes from mcr.microsoft.com.</summary>
     public bool IsMicrosoft => string.Equals(Registry, "mcr.microsoft.com", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Gets a value indicating whether this is a .NET image (mcr dotnet/*).</summary>
-    public bool IsDotnet => IsMicrosoft && Repository.StartsWith("dotnet/", StringComparison.OrdinalIgnoreCase);
+    /// <summary>Gets a value indicating whether this is a modern .NET image (mcr dotnet/*, excluding .NET Framework).</summary>
+    public bool IsDotnet => IsMicrosoft && Repository.StartsWith("dotnet/", StringComparison.OrdinalIgnoreCase) && !IsDotnetFramework;
+
+    /// <summary>Gets a value indicating whether this is a Windows .NET Framework image (mcr dotnet/framework/*).</summary>
+    public bool IsDotnetFramework => IsMicrosoft && Repository.StartsWith("dotnet/framework/", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Gets a value indicating whether this is a modern .NET SDK, ASP.NET Core, runtime or runtime-deps image, including nightly builds.</summary>
+    public bool IsDotnetAppImage => IsDotnet && Flavor is "sdk" or "aspnet" or "runtime" or "runtime-deps";
 
     /// <summary>Gets the last path segment of the repository, for example <c>sdk</c> or <c>aspnet</c>.</summary>
     public string Flavor => Repository[(Repository.LastIndexOf('/') + 1)..].ToLowerInvariant();
