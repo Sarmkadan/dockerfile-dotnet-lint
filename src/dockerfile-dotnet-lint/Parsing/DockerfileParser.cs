@@ -110,7 +110,7 @@ public static partial class DockerfileParser
             {
                 // A bare ARG re-declares a global ARG and inherits its default.
                 stage.Args[name] = value is not null
-                    ? Substitute(value, Scope(stage))
+                    ? Expand(value, stage)
                     : globalArgs.GetValueOrDefault(name);
             }
         }
@@ -118,10 +118,14 @@ public static partial class DockerfileParser
         {
             foreach (var (name, value) in ParseEnv(instruction.Arguments))
             {
-                stage.Env[name] = Substitute(value, Scope(stage));
+                stage.Env[name] = Expand(value, stage);
             }
         }
     }
+
+    // Building the scope copies every ARG and ENV of the stage, so it is skipped for values without '$'.
+    private static string Expand(string value, Stage stage) =>
+        value.Contains('$', StringComparison.Ordinal) ? Substitute(value, Scope(stage)) : value;
 
     private static Dictionary<string, string?> Scope(Stage stage)
     {
@@ -167,6 +171,10 @@ public static partial class DockerfileParser
                 errors.Add(new ParseError(from.Line, $"Unexpected tokens after stage name '{alias}'."));
             }
         }
+        else if (tokens.Count == 2 && string.Equals(tokens[1], "AS", StringComparison.OrdinalIgnoreCase))
+        {
+            errors.Add(new ParseError(from.Line, "AS requires a stage name after the FROM image."));
+        }
         else if (tokens.Count > 1)
         {
             errors.Add(new ParseError(from.Line, "Unexpected tokens after FROM image; expected 'AS name'."));
@@ -194,12 +202,19 @@ public static partial class DockerfileParser
     /// <summary>Splits text into logical instructions.</summary>
     internal static List<Instruction> ReadInstructions(string text, List<ParseError> errors)
     {
+        // A leading byte-order mark is not part of the first line's content.
+        if (text.Length > 0 && text[0] == '\uFEFF')
+        {
+            text = text[1..];
+        }
+
         var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
         var escape = '\\';
         var result = new List<Instruction>();
         var inDirectives = true;
         var buffer = new StringBuilder();
         var startLine = 0;
+        var endLine = 0;
 
         for (var i = 0; i < lines.Length; i++)
         {
@@ -245,6 +260,7 @@ public static partial class DockerfileParser
                 continue;
             }
 
+            endLine = i + 1;
             var content = line.TrimEnd();
             if (content.Length > 0 && content[^1] == escape)
             {
@@ -253,22 +269,27 @@ public static partial class DockerfileParser
             }
 
             buffer.Append(content);
-            result.Add(Build(buffer.ToString(), startLine, i + 1));
+            result.Add(Build(buffer.ToString(), startLine, endLine, errors));
             buffer.Clear();
         }
 
         if (buffer.Length > 0)
         {
             errors.Add(new ParseError(startLine, "File ends inside a line continuation."));
-            result.Add(Build(buffer.ToString(), startLine, lines.Length));
+            result.Add(Build(buffer.ToString(), startLine, endLine, errors));
         }
 
         return result;
     }
 
-    private static Instruction Build(string logical, int start, int end)
+    private static Instruction Build(string logical, int start, int end, List<ParseError> errors)
     {
-        var text = CollapseWhitespace(logical.Trim());
+        var text = CollapseWhitespace(logical.Trim(), out var unterminatedQuote);
+        if (unterminatedQuote)
+        {
+            errors.Add(new ParseError(start, "Unterminated quote; the closing quote is missing."));
+        }
+
         var space = text.IndexOf(' ', StringComparison.Ordinal);
         var keyword = (space < 0 ? text : text[..space]).ToUpperInvariant();
         var args = space < 0 ? string.Empty : text[(space + 1)..];
@@ -277,10 +298,11 @@ public static partial class DockerfileParser
 
     /// <summary>
     /// Replaces each run of whitespace outside single or double quotes with one space. Whitespace inside
-    /// quotes is kept verbatim. A <c>\"</c> inside double quotes does not close the quote. An unterminated
-    /// quote treats the rest of the text as quoted.
+    /// quotes is kept verbatim. A <c>\"</c> inside double quotes does not close the quote, and a backslash-escaped
+    /// quote outside quotes does not open one. An unterminated quote treats the rest of the text as quoted and
+    /// sets <paramref name="unterminatedQuote"/>.
     /// </summary>
-    private static string CollapseWhitespace(string text)
+    private static string CollapseWhitespace(string text, out bool unterminatedQuote)
     {
         var result = new StringBuilder(text.Length);
         char? quote = null;
@@ -302,6 +324,12 @@ public static partial class DockerfileParser
 
             if (quote is null)
             {
+                if (c == '\\' && i + 1 < text.Length && text[i + 1] is ('"' or '\''))
+                {
+                    result.Append(c).Append(text[++i]);
+                    continue;
+                }
+
                 if (c is '"' or '\'')
                 {
                     quote = c;
@@ -320,6 +348,7 @@ public static partial class DockerfileParser
             result.Append(c);
         }
 
+        unterminatedQuote = quote is not null;
         return result.ToString();
     }
 
