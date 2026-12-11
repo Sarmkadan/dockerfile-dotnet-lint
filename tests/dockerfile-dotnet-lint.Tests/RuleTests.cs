@@ -346,6 +346,49 @@ public class RuleTests
     }
 
     [Fact]
+    public void Dnl010_ExposeRange_CoversListeningPort_IsClean()
+    {
+        Assert.DoesNotContain("DNL010", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\nENV ASPNETCORE_URLS=http://+:8005\nEXPOSE 8000-8010\n"));
+    }
+
+    [Fact]
+    public void Dnl010_ExposeRange_NotCovering_IsReported()
+    {
+        Assert.Contains("DNL010", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\nENV ASPNETCORE_URLS=http://+:8005\nEXPOSE 443 8000-8004\n"));
+    }
+
+    [Fact]
+    public void Dnl010_ExposeVariable_ResolvedFromArg_IsClean()
+    {
+        Assert.DoesNotContain("DNL010", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\nARG PORT=8080\nENV ASPNETCORE_HTTP_PORTS=$PORT\nEXPOSE $PORT\n"));
+    }
+
+    [Fact]
+    public void Dnl010_ExposeVariableMismatch_IsReported()
+    {
+        Assert.Contains("DNL010", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\nARG PORT=8080\nENV ASPNETCORE_HTTP_PORTS=9000\nEXPOSE 443 $PORT\n"));
+    }
+
+    [Fact]
+    public void Dnl010_ExposeInvalidPorts_AreIgnored()
+    {
+        Assert.DoesNotContain("DNL010", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\nENV ASPNETCORE_URLS=http://+:8080\nEXPOSE 0 70000 abc\n"));
+    }
+
+    [Fact]
+    public void Dnl010_ExposeProtoSuffixAndRange()
+    {
+        Assert.DoesNotContain("DNL010", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\nENV ASPNETCORE_URLS=http://+:8005\nEXPOSE 8000-8010/udp\n"));
+    }
+
+    [Fact]
+    public void Dnl010_ExposeRangeAboveMaxPort_IsClampedToValidPorts()
+    {
+        Assert.Contains("DNL010", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\nENV ASPNETCORE_URLS=http://+:8080\nEXPOSE 65530-70000\n"));
+        Assert.DoesNotContain("DNL010", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\nENV ASPNETCORE_URLS=http://+:65533\nEXPOSE 65530-70000\n"));
+    }
+
+    [Fact]
     public void Dnl011_SelfContainedOnAspnet_IsReported()
     {
         Assert.Contains("DNL011", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\n", Project("net8.0", selfContained: true)));

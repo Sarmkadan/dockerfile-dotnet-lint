@@ -318,8 +318,12 @@ public sealed partial class PortMismatchRule : DockerRule
             yield break;
         }
 
-        if (TryParsePort(spec[..dash], out var low) && TryParsePort(spec[(dash + 1)..], out var high) && low <= high)
+        if (int.TryParse(spec[..dash], NumberStyles.None, CultureInfo.InvariantCulture, out var low)
+            && int.TryParse(spec[(dash + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out var high))
         {
+            // Clamp to the valid port range; an empty intersection (or high < low) yields nothing.
+            low = Math.Max(low, 1);
+            high = Math.Min(high, 65535);
             for (var port = low; port <= high; port++)
             {
                 yield return port;
