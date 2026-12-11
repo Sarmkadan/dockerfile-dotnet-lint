@@ -258,6 +258,174 @@ public class DotnetContextTests
         }
     }
 
+    [Fact]
+    public void Discover_CopyFromStage_IsIgnored()
+    {
+        using var dir = new TempProjectDirectory();
+        dir.WriteLibrary("Api.csproj");
+        var fromStage = DockerfileParser.Parse("FROM alpine:3.20\nCOPY --from=build Api.csproj ./\n");
+        Assert.Same(DotnetContext.Empty, DotnetContext.Discover(fromStage, dir.Root));
+
+        // Same file from the build context is found, so the empty result above is due to --from alone.
+        var fromContext = DockerfileParser.Parse("FROM alpine:3.20\nCOPY Api.csproj ./\n");
+        Assert.Single(DotnetContext.Discover(fromContext, dir.Root).Projects);
+    }
+
+    [Fact]
+    public void Discover_WildcardSource_IsExpanded()
+    {
+        // Wildcard sources are expanded, not skipped: the premise "skips sources containing *" does not match the code.
+        using var dir = new TempProjectDirectory();
+        dir.WriteLibrary("A.csproj");
+        dir.WriteLibrary("B.csproj");
+        dir.Write("Notes.txt", "not a project");
+        var df = DockerfileParser.Parse("FROM alpine:3.20\nCOPY *.csproj ./\n");
+        var ctx = DotnetContext.Discover(df, dir.Root);
+        Assert.Equal(["A.csproj", "B.csproj"], ctx.Projects.Select(p => Path.GetFileName(p.Path)));
+    }
+
+    [Fact]
+    public void Discover_MissingFile_IsIgnored()
+    {
+        using var dir = new TempProjectDirectory();
+        var onlyMissing = DockerfileParser.Parse("FROM alpine:3.20\nCOPY Missing.csproj ./\n");
+        Assert.Same(DotnetContext.Empty, DotnetContext.Discover(onlyMissing, dir.Root));
+
+        dir.WriteLibrary("Api.csproj");
+        var mixed = DockerfileParser.Parse("FROM alpine:3.20\nCOPY Missing.csproj Api.csproj ./\n");
+        var project = Assert.Single(DotnetContext.Discover(mixed, dir.Root).Projects);
+        Assert.Equal("Api.csproj", Path.GetFileName(project.Path));
+    }
+
+    [Fact]
+    public void Discover_DuplicateSources_AreListedOnce()
+    {
+        using var dir = new TempProjectDirectory();
+        dir.WriteLibrary("Api.csproj");
+        var df = DockerfileParser.Parse("FROM alpine:3.20\nCOPY Api.csproj Api.csproj ./\nCOPY Api.csproj ./\n");
+        var project = Assert.Single(DotnetContext.Discover(df, dir.Root).Projects);
+        Assert.Equal("Api.csproj", Path.GetFileName(project.Path));
+    }
+
+    [Fact]
+    public void Discover_MultipleSourcesOneDestination_ReadsAllButLast()
+    {
+        using var dir = new TempProjectDirectory();
+        dir.WriteLibrary("A.csproj");
+        dir.WriteLibrary("B.csproj");
+        var df = DockerfileParser.Parse("FROM alpine:3.20\nCOPY A.csproj B.csproj ./\n");
+        var ctx = DotnetContext.Discover(df, dir.Root);
+        Assert.Equal(["A.csproj", "B.csproj"], ctx.Projects.Select(p => Path.GetFileName(p.Path)));
+    }
+
+    [Fact]
+    public void Discover_WebProjectBecomesPrimary_EvenWhenCopiedSecond()
+    {
+        using var dir = new TempProjectDirectory();
+        dir.WriteLibrary("Lib.csproj");
+        dir.WriteWeb("Web.csproj");
+        var df = DockerfileParser.Parse("FROM alpine:3.20\nCOPY Lib.csproj Web.csproj ./\n");
+        var ctx = DotnetContext.Discover(df, dir.Root);
+        Assert.Equal(2, ctx.Projects.Count);
+        Assert.True(ctx.Primary!.IsWeb);
+        Assert.Equal("Web.csproj", Path.GetFileName(ctx.Primary.Path));
+        Assert.Equal(new Version(9, 0), ctx.DotnetVersion);
+    }
+
+    [Fact]
+    public void Discover_NonCsprojSource_IsIgnored()
+    {
+        using var dir = new TempProjectDirectory();
+        // The props file holds a valid TargetFramework, so it would yield a version if it were read as a project.
+        dir.Write("Directory.Build.props", "<Project><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup></Project>");
+        var df = DockerfileParser.Parse("FROM alpine:3.20\nCOPY Directory.Build.props ./\n");
+        Assert.Same(DotnetContext.Empty, DotnetContext.Discover(df, dir.Root));
+    }
+
+    [Fact]
+    public void Discover_AddInstruction_IsAlsoScanned()
+    {
+        using var dir = new TempProjectDirectory();
+        dir.WriteLibrary("Api.csproj");
+        var df = DockerfileParser.Parse("FROM alpine:3.20\nADD Api.csproj ./\n");
+        var ctx = DotnetContext.Discover(df, dir.Root);
+        Assert.Single(ctx.Projects);
+        Assert.Equal(new Version(8, 0), ctx.DotnetVersion);
+    }
+
+    [Fact]
+    public void Discover_JsonExecFormCopy_IsScanned()
+    {
+        using var dir = new TempProjectDirectory();
+        dir.WriteLibrary("a/a.csproj");
+        var df = DockerfileParser.Parse("FROM alpine:3.20\nCOPY [\"a/a.csproj\", \"a/\"]\n");
+        var ctx = DotnetContext.Discover(df, dir.Root);
+        var project = Assert.Single(ctx.Projects);
+        Assert.Equal("a.csproj", Path.GetFileName(project.Path));
+    }
+
+    [Fact]
+    public void Discover_CaseInsensitiveCsprojExtension()
+    {
+        using var dir = new TempProjectDirectory();
+        // The file name is written exactly as the Dockerfile names it; Linux file lookup is case-sensitive.
+        dir.WriteLibrary("A.CSPROJ");
+        var df = DockerfileParser.Parse("FROM alpine:3.20\nCOPY A.CSPROJ ./\n");
+        var project = Assert.Single(DotnetContext.Discover(df, dir.Root).Projects);
+        Assert.Equal("A.CSPROJ", Path.GetFileName(project.Path));
+    }
+
+    [Fact]
+    public void FromProjects_KeepsGivenOrder_FirstIsPrimary()
+    {
+        using var dir = new TempProjectDirectory();
+        dir.WriteLibrary("Lib.csproj");
+        dir.WriteWeb("Web.csproj");
+        var ctx = DotnetContext.FromProjects([Path.Combine(dir.Root, "Lib.csproj"), Path.Combine(dir.Root, "Web.csproj")]);
+        Assert.Equal(2, ctx.Projects.Count);
+        Assert.Equal("Lib.csproj", Path.GetFileName(ctx.Primary!.Path));
+        Assert.False(ctx.Primary.IsWeb);
+        Assert.Equal(new Version(8, 0), ctx.DotnetVersion);
+    }
+
+    [Fact]
+    public void Empty_HasNoVersionAndNotSelfContained()
+    {
+        Assert.Empty(DotnetContext.Empty.Projects);
+        Assert.Null(DotnetContext.Empty.Primary);
+        Assert.Null(DotnetContext.Empty.DotnetVersion);
+        Assert.Empty(DotnetContext.Empty.DotnetVersions);
+        Assert.False(DotnetContext.Empty.SelfContained);
+    }
+
+    /// <summary>A temporary build context that is deleted on Dispose.</summary>
+    private sealed class TempProjectDirectory : IDisposable
+    {
+        private const string LibraryProject = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>";
+        private const string WebProject = "<Project Sdk=\"Microsoft.NET.Sdk.Web\"><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup></Project>";
+
+        public TempProjectDirectory()
+        {
+            Root = Path.Combine(Path.GetTempPath(), "dnl-ctx-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Root);
+        }
+
+        public string Root { get; }
+
+        public void WriteLibrary(string relativePath) => Write(relativePath, LibraryProject);
+
+        public void WriteWeb(string relativePath) => Write(relativePath, WebProject);
+
+        public void Write(string relativePath, string content)
+        {
+            var path = Path.Combine(Root, relativePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, content);
+        }
+
+        public void Dispose() => Directory.Delete(Root, recursive: true);
+    }
+
     private static string NewTempDirectory()
     {
         var dir = Path.Combine(Path.GetTempPath(), "dnl-ctx-" + Guid.NewGuid().ToString("N"));
