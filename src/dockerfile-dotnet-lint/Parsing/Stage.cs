@@ -5,7 +5,7 @@ namespace DockerfileDotnetLint.Parsing;
 /// </summary>
 public sealed class Stage
 {
-    internal Stage(int index, Instruction from, string baseImage, ImageReference image, string? name, Stage? parent)
+    internal Stage(int index, Instruction from, string baseImage, ImageReference image, string? name, Stage? parent, string? platform)
     {
         Index = index;
         From = from;
@@ -13,6 +13,7 @@ public sealed class Stage
         Image = image;
         Name = name;
         Parent = parent;
+        Platform = platform;
     }
 
     /// <summary>Gets the zero-based position of the stage.</summary>
@@ -32,6 +33,12 @@ public sealed class Stage
 
     /// <summary>Gets the earlier stage this stage builds on (<c>FROM build AS final</c>), if any.</summary>
     public Stage? Parent { get; }
+
+    /// <summary>
+    /// Gets the <c>--platform</c> value after ARG substitution, or the parent's value when this FROM has no flag.
+    /// Null when neither sets it. Unresolved variables such as <c>$BUILDPLATFORM</c> are kept verbatim.
+    /// </summary>
+    public string? Platform { get; }
 
     /// <summary>Gets the instructions inside the stage, excluding FROM.</summary>
     public List<Instruction> Instructions { get; } = [];

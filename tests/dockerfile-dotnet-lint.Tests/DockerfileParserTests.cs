@@ -44,6 +44,55 @@ public class DockerfileParserTests
     }
 
     [Fact]
+    public void Parse_DuplicateStageName_ReportsError()
+    {
+        var df = DockerfileParser.Parse("FROM alpine:3.20 AS build\nFROM alpine:3.20 AS BUILD\n");
+        var error = Assert.Single(df.Errors);
+        Assert.Equal(2, error.Line);
+        Assert.Contains("Duplicate stage name 'BUILD'", error.Message, StringComparison.Ordinal);
+        Assert.Contains("line 1", error.Message, StringComparison.Ordinal);
+        Assert.Equal(2, df.Stages.Count);
+    }
+
+    [Fact]
+    public void Parse_InvalidStageName_ReportsErrorAndClearsName()
+    {
+        var df = DockerfileParser.Parse("FROM alpine:3.20 AS 1bad\n");
+        var error = Assert.Single(df.Errors);
+        Assert.Contains("Invalid stage name '1bad'", error.Message, StringComparison.Ordinal);
+        Assert.Null(df.Stages[0].Name);
+    }
+
+    [Fact]
+    public void Parse_ExtraTokensAfterAlias_ReportsError()
+    {
+        var df = DockerfileParser.Parse("FROM alpine:3.20 AS build extra\n");
+        var error = Assert.Single(df.Errors);
+        Assert.Equal(1, error.Line);
+        Assert.Equal("build", df.Stages[0].Name);
+    }
+
+    [Fact]
+    public void Parse_ValidAliases_HaveNoErrors()
+    {
+        var df = DockerfileParser.Parse("FROM alpine:3.20 AS build-env\nFROM alpine:3.20 AS final_1\nFROM alpine:3.20 AS Publish.v2\n");
+        Assert.Empty(df.Errors);
+        Assert.Equal("Publish.v2", df.Stages[2].Name);
+    }
+
+    [Fact]
+    public void Parse_PlatformFlag_IsExposedAndSubstituted()
+    {
+        var df = DockerfileParser.Parse("ARG P=linux/arm64\nFROM --platform=$P alpine:3.20 AS b\nFROM b\n");
+        Assert.Empty(df.Errors);
+        Assert.Equal("linux/arm64", df.Stages[0].Platform);
+        Assert.Equal("linux/arm64", df.Stages[1].Platform);
+
+        var unresolved = DockerfileParser.Parse("FROM --platform=$BUILDPLATFORM alpine:3.20\n");
+        Assert.Equal("$BUILDPLATFORM", unresolved.Stages[0].Platform);
+    }
+
+    [Fact]
     public void Parse_GlobalArg_IsSubstitutedInFrom()
     {
         var df = DockerfileParser.Parse("ARG TAG=9.0\nARG IMG=mcr.microsoft.com/dotnet/aspnet\nFROM ${IMG}:$TAG\n");

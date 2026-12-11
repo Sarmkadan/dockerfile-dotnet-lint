@@ -100,7 +100,26 @@ public static partial class DockerfileParser
         string? name = null;
         if (tokens.Count >= 3 && string.Equals(tokens[1], "AS", StringComparison.OrdinalIgnoreCase))
         {
-            name = tokens[2];
+            var alias = tokens[2];
+            if (!StageNameRegex().IsMatch(alias))
+            {
+                errors.Add(new ParseError(from.Line, $"Invalid stage name '{alias}'; it must start with a letter and contain only letters, digits, '-', '_' and '.'."));
+            }
+            else
+            {
+                var first = stages.FirstOrDefault(s => string.Equals(s.Name, alias, StringComparison.OrdinalIgnoreCase));
+                if (first is not null)
+                {
+                    errors.Add(new ParseError(from.Line, $"Duplicate stage name '{alias}'; it was first defined on line {first.From.Line}."));
+                }
+
+                name = alias;
+            }
+
+            if (tokens.Count > 3)
+            {
+                errors.Add(new ParseError(from.Line, $"Unexpected tokens after stage name '{alias}'."));
+            }
         }
         else if (tokens.Count > 1)
         {
@@ -111,7 +130,10 @@ public static partial class DockerfileParser
         var baseImage = Substitute(tokens[0], globalArgs);
         var parent = stages.LastOrDefault(s => string.Equals(s.Name, baseImage, StringComparison.OrdinalIgnoreCase));
         var image = parent?.Image ?? ImageReference.Parse(baseImage);
-        var stage = new Stage(stages.Count, from, baseImage, image, name, parent);
+        var platform = from.GetFlag("platform") is { } platformFlag
+            ? Substitute(platformFlag, globalArgs)
+            : parent?.Platform;
+        var stage = new Stage(stages.Count, from, baseImage, image, name, parent, platform);
         if (parent is not null)
         {
             foreach (var (k, v) in parent.Env)
@@ -404,4 +426,9 @@ public static partial class DockerfileParser
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex WhitespaceRegex();
+
+    // Letters are listed in both cases instead of using IgnoreCase, which would also match
+    // non-ASCII case-folding variants such as the Kelvin sign.
+    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_.-]*$")]
+    private static partial Regex StageNameRegex();
 }
