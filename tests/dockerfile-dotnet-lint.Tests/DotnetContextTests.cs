@@ -35,6 +35,41 @@ public class DotnetContextTests
     }
 
     [Fact]
+    public void ProjectInfo_SdkElement_IsWeb()
+    {
+        var p = ProjectInfo.Parse("<Project><Sdk Name=\"Microsoft.NET.Sdk.Web\" Version=\"8.0.0\" /><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>", "x.csproj");
+        Assert.True(p.IsWeb);
+    }
+
+    [Fact]
+    public void ProjectInfo_ImportSdk_IsWeb()
+    {
+        var p = ProjectInfo.Parse("<Project><Import Project=\"Sdk.props\" Sdk=\"Microsoft.NET.Sdk.Web\" /><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><Import Project=\"Sdk.targets\" Sdk=\"Microsoft.NET.Sdk.Web\" /></Project>", "x.csproj");
+        Assert.True(p.IsWeb);
+    }
+
+    [Fact]
+    public void ProjectInfo_SdkWithVersionSuffix_IsWeb()
+    {
+        var p = ProjectInfo.Parse("<Project Sdk=\"Microsoft.NET.Sdk.Web/8.0.100\"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>", "x.csproj");
+        Assert.True(p.IsWeb);
+    }
+
+    [Fact]
+    public void ProjectInfo_SdkListWithSemicolon_IsWeb()
+    {
+        var p = ProjectInfo.Parse("<Project Sdk=\"Foo.Sdk/1.0;Microsoft.NET.Sdk.Web\"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>", "x.csproj");
+        Assert.True(p.IsWeb);
+    }
+
+    [Fact]
+    public void ProjectInfo_WorkerSdk_IsNotWeb()
+    {
+        var p = ProjectInfo.Parse("<Project Sdk=\"Microsoft.NET.Sdk.Worker\"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>", "x.csproj");
+        Assert.False(p.IsWeb);
+    }
+
+    [Fact]
     public void ProjectInfo_DebugOnlySelfContained_IsIgnored()
     {
         var p = ProjectInfo.Parse("<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><PropertyGroup Condition=\"'$(Configuration)' == 'Debug'\"><SelfContained>true</SelfContained><RuntimeIdentifier>win-x64</RuntimeIdentifier></PropertyGroup></Project>", "x.csproj");

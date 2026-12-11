@@ -45,8 +45,18 @@ public sealed partial record ProjectInfo(
         var tfms = (Prop("TargetFrameworks") ?? Prop("TargetFramework") ?? string.Empty)
             .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-        var sdk = root.Attribute("Sdk")?.Value ?? string.Empty;
-        var isWeb = sdk.Contains("Microsoft.NET.Sdk.Web", StringComparison.OrdinalIgnoreCase)
+        IEnumerable<string> SdkNames()
+        {
+            var sources = new List<string?> { root.Attribute("Sdk")?.Value };
+            sources.AddRange(root.Descendants().Where(e => e.Name.LocalName == "Sdk").Select(e => e.Attribute("Name")?.Value));
+            sources.AddRange(root.Descendants().Where(e => e.Name.LocalName == "Import").Select(e => e.Attribute("Sdk")?.Value));
+            return sources
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .SelectMany(s => s!.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                .Select(s => s.Split('/', 2)[0].Trim());
+        }
+
+        var isWeb = SdkNames().Any(n => string.Equals(n, "Microsoft.NET.Sdk.Web", StringComparison.OrdinalIgnoreCase))
             || root.Descendants().Any(e => e.Name.LocalName == "FrameworkReference"
                 && string.Equals(e.Attribute("Include")?.Value, "Microsoft.AspNetCore.App", StringComparison.OrdinalIgnoreCase));
 
