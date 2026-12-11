@@ -386,6 +386,19 @@ public class RuleTests
         Assert.DoesNotContain("DNL012", Ids("FROM alpine:3.20\nADD rootfs.tar.gz /\n"));
     }
 
+    [Theory]
+    [InlineData("ADD app.txz /opt/", false)]
+    [InlineData("ADD data.gz /d/", false)]
+    [InlineData("ADD git@github.com:o/r.git /src", false)]
+    [InlineData("ADD $PKG /opt/", false)]
+    [InlineData("ADD src/ /app/", true)]
+    [InlineData("ADD --chown=app app.zip /app/", true)]
+    [InlineData("ADD APP.TGZ /opt/", false)]
+    public void Dnl012_Sources(string add, bool reported)
+    {
+        Assert.Equal(reported, Ids($"FROM mcr.microsoft.com/dotnet/aspnet:8.0\n{add}\n").Contains("DNL012"));
+    }
+
     [Fact]
     public void GoodFixture_HasNoFindings()
     {

@@ -111,6 +111,8 @@ public sealed class AddInsteadOfCopyRule : DockerRule
         "ADD silently extracts archives and can fetch URLs, which makes builds less predictable. Use COPY for local files " +
         "and an explicit download step (with checksum) for remote content.";
 
+    private static readonly string[] ExtractedSuffixes = [".tar", ".tgz", ".tbz", ".tbz2", ".txz", ".gz", ".bz2", ".xz"];
+
     /// <inheritdoc />
     public override IEnumerable<Diagnostic> Check(LintContext context)
     {
@@ -119,14 +121,32 @@ public sealed class AddInsteadOfCopyRule : DockerRule
             foreach (var add in stage.OfKind("ADD"))
             {
                 var sources = add.PositionalTokens.SkipLast(1).ToList();
-                var isArchiveOrUrl = sources.Any(s => s.Contains("://", StringComparison.Ordinal)
-                    || s.EndsWith(".tar", StringComparison.OrdinalIgnoreCase) || s.Contains(".tar.", StringComparison.OrdinalIgnoreCase)
-                    || s.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase));
-                if (!isArchiveOrUrl)
+                // Variable sources have an unknown extension, so their intent cannot be judged.
+                if (sources.Any(s => s.StartsWith('$')))
+                {
+                    continue;
+                }
+
+                if (!sources.Any(IsExtractingOrRemote))
                 {
                     yield return Report("ADD used for local files; use COPY.", add.Line, stage);
                 }
             }
         }
+    }
+
+    private static bool IsExtractingOrRemote(string source)
+    {
+        if (source.Contains("://", StringComparison.Ordinal) || source.StartsWith("git@", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (source.Contains(".tar.", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return ExtractedSuffixes.Any(suffix => source.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
     }
 }
