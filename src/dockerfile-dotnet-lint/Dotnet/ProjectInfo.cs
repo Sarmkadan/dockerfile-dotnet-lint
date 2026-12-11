@@ -25,14 +25,18 @@ public sealed partial record ProjectInfo(
     /// <summary>Loads a project file from disk.</summary>
     public static ProjectInfo Load(string path) => Parse(File.ReadAllText(path), path);
 
-    /// <summary>Parses project XML. Conditional properties are read as if their condition held.</summary>
+    /// <summary>
+    /// Parses project XML. Properties whose element or parent <c>PropertyGroup</c> is conditioned on a Debug-only
+    /// configuration (<c>$(Configuration)=='Debug'</c> or <c>!='Release'</c>) are ignored, because the image builds Release.
+    /// Other conditional properties are read as if their condition held.
+    /// </summary>
     public static ProjectInfo Parse(string xml, string path)
     {
         var doc = XDocument.Parse(xml);
         var root = doc.Root ?? throw new InvalidDataException($"Project file '{path}' has no root element.");
 
         string? Prop(string name) => root.Descendants()
-            .Where(e => e.Name.LocalName == name && e.Parent?.Name.LocalName == "PropertyGroup")
+            .Where(e => e.Name.LocalName == name && e.Parent?.Name.LocalName == "PropertyGroup" && AppliesToRelease(e))
             .Select(e => e.Value.Trim())
             .LastOrDefault(v => v.Length > 0);
 
@@ -48,6 +52,21 @@ public sealed partial record ProjectInfo(
 
         var aot = Flag("PublishAot");
         return new ProjectInfo(path, tfms, Flag("SelfContained") || aot, aot, isWeb, Prop("RuntimeIdentifier"));
+    }
+
+    private static bool AppliesToRelease(XElement e) =>
+        !IsDebugOnly(e.Attribute("Condition")?.Value) && !IsDebugOnly(e.Parent?.Attribute("Condition")?.Value);
+
+    private static bool IsDebugOnly(string? condition)
+    {
+        if (condition is null)
+        {
+            return false;
+        }
+
+        var normalized = new string(condition.Where(c => !char.IsWhiteSpace(c) && c is not ('\'' or '"')).ToArray());
+        return string.Equals(normalized, "$(Configuration)==Debug", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(normalized, "$(Configuration)!=Release", StringComparison.OrdinalIgnoreCase);
     }
 
     private static Version? ParseTfm(string tfm)

@@ -34,6 +34,36 @@ public class DotnetContextTests
         Assert.Equal(new Version(10, 0), p.DotnetVersion);
     }
 
+    [Fact]
+    public void ProjectInfo_DebugOnlySelfContained_IsIgnored()
+    {
+        var p = ProjectInfo.Parse("<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><PropertyGroup Condition=\"'$(Configuration)' == 'Debug'\"><SelfContained>true</SelfContained><RuntimeIdentifier>win-x64</RuntimeIdentifier></PropertyGroup></Project>", "x.csproj");
+        Assert.False(p.SelfContained);
+        Assert.Null(p.RuntimeIdentifier);
+    }
+
+    [Fact]
+    public void ProjectInfo_ReleaseConditionedSelfContained_IsKept()
+    {
+        var p = ProjectInfo.Parse("<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><PropertyGroup Condition=\"'$(Configuration)' == 'Release'\"><SelfContained>true</SelfContained></PropertyGroup></Project>", "x.csproj");
+        Assert.True(p.SelfContained);
+    }
+
+    [Fact]
+    public void ProjectInfo_DebugConditionedTfm_DoesNotOverrideDefault()
+    {
+        var p = ProjectInfo.Parse("<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><PropertyGroup Condition=\"'$(Configuration)' == 'Debug'\"><TargetFramework>net9.0</TargetFramework></PropertyGroup></Project>", "x.csproj");
+        Assert.Equal(new Version(8, 0), p.DotnetVersion);
+    }
+
+    [Fact]
+    public void ProjectInfo_PropertyLevelCondition_IsHonoured()
+    {
+        var p = ProjectInfo.Parse("<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net8.0</TargetFramework><SelfContained Condition=\"'$(Configuration)' == 'Debug'\">true</SelfContained><RuntimeIdentifier Condition=\"'$(Configuration)' == 'Release'\">linux-x64</RuntimeIdentifier></PropertyGroup></Project>", "x.csproj");
+        Assert.False(p.SelfContained);
+        Assert.Equal("linux-x64", p.RuntimeIdentifier);
+    }
+
     [Theory]
     [InlineData("netcoreapp3.1", "3.1")]
     [InlineData("net8.0-windows10.0.19041.0", "8.0")]
