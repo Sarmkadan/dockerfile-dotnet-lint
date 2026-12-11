@@ -327,6 +327,32 @@ public class RuleTests
         Assert.DoesNotContain("DNL011", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\n", Project("net8.0")));
     }
 
+    [Theory]
+    [InlineData("--self-contained", true)]
+    [InlineData("--sc", true)]
+    [InlineData("--self-contained true -r linux-x64", true)]
+    [InlineData("-p:PublishAot=true", true)]
+    [InlineData("/p:SelfContained=TRUE", true)]
+    [InlineData("-r linux-x64", false)]
+    [InlineData("--self-contained false", false)]
+    [InlineData("", false)]
+    public void Dnl011_PublishFlags(string flags, bool expected)
+    {
+        Assert.Equal(expected, Ids($"FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build\nRUN dotnet publish -c Release {flags} -o /app\nFROM mcr.microsoft.com/dotnet/aspnet:8.0\n").Contains("DNL011"));
+    }
+
+    [Fact]
+    public void Dnl011_NoSelfContainedFlag_OverridesProject()
+    {
+        Assert.DoesNotContain("DNL011", Ids("FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build\nRUN dotnet publish -c Release --no-self-contained -o /app\nFROM mcr.microsoft.com/dotnet/aspnet:8.0\n", Project("net8.0", selfContained: true)));
+    }
+
+    [Fact]
+    public void Dnl011_FlagOnOtherCommand_IsIgnored()
+    {
+        Assert.DoesNotContain("DNL011", Ids("FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build\nRUN dotnet publish -o /app && tool --self-contained\nFROM mcr.microsoft.com/dotnet/aspnet:8.0\n"));
+    }
+
     [Fact]
     public void Dnl012_AddForLocalFiles_ButNotArchives()
     {

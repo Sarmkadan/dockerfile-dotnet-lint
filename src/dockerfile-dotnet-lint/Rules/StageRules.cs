@@ -240,10 +240,64 @@ public sealed class SelfContainedBaseRule : DockerRule
     public override IEnumerable<Diagnostic> Check(LintContext context)
     {
         var final = context.Dockerfile.FinalStage;
-        if (context.Dotnet.SelfContained && final is not null && final.Image.IsDotnet && final.Image.Flavor is "aspnet" or "runtime")
+        if (final is null || !final.Image.IsDotnet || final.Image.Flavor is not ("aspnet" or "runtime"))
+        {
+            yield break;
+        }
+
+        // A 'dotnet publish' flag on the command line overrides the csproj; the csproj only decides when there is none.
+        var publishSelfContained = PublishCommandLineSelfContained(context.Dockerfile, out var publishLine);
+        if (publishSelfContained is true)
+        {
+            yield return Report($"'dotnet publish' on line {publishLine} is self-contained but the final stage uses dotnet/{final.Image.Flavor}; use dotnet/runtime-deps.",
+                publishLine, final);
+        }
+        else if (publishSelfContained is null && context.Dotnet.SelfContained)
         {
             yield return Report($"Project is self-contained but the final stage uses dotnet/{final.Image.Flavor}; use dotnet/runtime-deps.",
                 final.From.Line, final);
         }
+    }
+
+    private static readonly Regex PublishArgumentsRegex = new(@"\bdotnet\s+publish\b(?<args>.*)", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+
+    private static readonly Regex CommandSeparatorRegex = new(@"&&|\|\||;|\|");
+
+    // Each match is one self-contained setting, in order: --no-self-contained, --self-contained/--sc with an optional
+    // true/false value, or -p:/--property: SelfContained=<bool> and PublishAot=true (PublishAot=false says nothing about it).
+    private static readonly Regex SelfContainedFlagRegex = new(
+        @"(?<=^|\s)(?:(?<no>--no-self-contained)|--(?:self-contained|sc)(?:(?:\s+|=)(?<value>true|false))?|(?:-p:|/p:|--property:)(?:SelfContained=(?<value>true|false)|PublishAot=true))(?=\s|$)",
+        RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// Returns the self-contained setting of the last RUN <c>dotnet publish</c> that sets it on its command line, or null when none does.
+    /// <paramref name="line"/> receives the line of that RUN instruction, or 0 when null is returned.
+    /// </summary>
+    private static bool? PublishCommandLineSelfContained(Dockerfile dockerfile, out int line)
+    {
+        bool? result = null;
+        line = 0;
+        foreach (var run in dockerfile.Instructions.Where(i => i.Keyword == "RUN"))
+        {
+            // Quotes are dropped so that quoted property values such as -p:SelfContained="true" match.
+            var command = (run.IsExecForm ? string.Join(' ', run.Tokens) : run.Arguments).Replace("\"", "").Replace("'", "");
+            foreach (var segment in CommandSeparatorRegex.Split(command))
+            {
+                var publish = PublishArgumentsRegex.Match(segment);
+                if (!publish.Success)
+                {
+                    continue;
+                }
+
+                foreach (Match flag in SelfContainedFlagRegex.Matches(publish.Groups["args"].Value))
+                {
+                    var value = flag.Groups["value"];
+                    result = flag.Groups["no"].Success ? false : !value.Success || value.Value.Equals("true", StringComparison.OrdinalIgnoreCase);
+                    line = run.Line;
+                }
+            }
+        }
+
+        return result;
     }
 }
