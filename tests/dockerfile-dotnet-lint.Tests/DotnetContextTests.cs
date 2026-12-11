@@ -34,6 +34,24 @@ public class DotnetContextTests
         Assert.Equal(new Version(10, 0), p.DotnetVersion);
     }
 
+    [Theory]
+    [InlineData("netcoreapp3.1", "3.1")]
+    [InlineData("net8.0-windows10.0.19041.0", "8.0")]
+    [InlineData("net48", null)]
+    [InlineData("netstandard2.1", null)]
+    public void ProjectInfo_DotnetVersion_ParsesTfmForms(string tfm, string? expected)
+    {
+        var p = ProjectInfo.Parse(Csproj(tfm), "x.csproj");
+        Assert.Equal(expected is null ? null : Version.Parse(expected), p.DotnetVersion);
+    }
+
+    [Fact]
+    public void ProjectInfo_DotnetVersions_ListsAllTargets()
+    {
+        var p = ProjectInfo.Parse("<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFrameworks>net9.0;netstandard2.0;net8.0</TargetFrameworks></PropertyGroup></Project>", "x.csproj");
+        Assert.Equal([new Version(8, 0), new Version(9, 0)], p.DotnetVersions);
+    }
+
     [Fact]
     public void Discover_FindsCsprojFromCopyInstructions()
     {

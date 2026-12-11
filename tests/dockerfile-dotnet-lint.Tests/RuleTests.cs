@@ -1,3 +1,4 @@
+using DockerfileDotnetLint.Dotnet;
 using static DockerfileDotnetLint.Tests.TestUtil;
 
 namespace DockerfileDotnetLint.Tests;
@@ -23,6 +24,32 @@ public class RuleTests
         Assert.Equal(2, d.Line);
         Assert.DoesNotContain(Lint(df, Project("net9.0")), x => x.RuleId == "DNL002");
         Assert.Contains("DNL002", Ids("FROM mcr.microsoft.com/dotnet/sdk:8.0\n", Project("net9.0")));
+    }
+
+    [Fact]
+    public void Dnl002_MultiTarget_AcceptsAnyTargetedRuntime()
+    {
+        var dotnet = new DotnetContext([new ProjectInfo("App.csproj", ["net8.0", "net9.0"], false, false, true, null)]);
+        Assert.DoesNotContain("DNL002", Ids("FROM mcr.microsoft.com/dotnet/sdk:9.0 AS build\nFROM mcr.microsoft.com/dotnet/aspnet:9.0\n", dotnet));
+        Assert.DoesNotContain("DNL002", Ids("FROM mcr.microsoft.com/dotnet/sdk:9.0 AS build\nFROM mcr.microsoft.com/dotnet/aspnet:8.0\n", dotnet));
+        var d = Assert.Single(Lint("FROM mcr.microsoft.com/dotnet/sdk:9.0 AS build\nFROM mcr.microsoft.com/dotnet/aspnet:7.0\n", dotnet), x => x.RuleId == "DNL002");
+        Assert.Equal(2, d.Line);
+    }
+
+    [Fact]
+    public void Dnl002_MultiTarget_SdkMustCoverHighestTarget()
+    {
+        var dotnet = new DotnetContext([new ProjectInfo("App.csproj", ["net8.0", "net9.0"], false, false, true, null)]);
+        var d = Assert.Single(Lint("FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build\nFROM mcr.microsoft.com/dotnet/aspnet:8.0\n", dotnet), x => x.RuleId == "DNL002");
+        Assert.Equal(1, d.Line);
+    }
+
+    [Fact]
+    public void Dnl002_PublishFrameworkFlag_NarrowsRuntime()
+    {
+        var dotnet = new DotnetContext([new ProjectInfo("App.csproj", ["net8.0", "net9.0"], false, false, true, null)]);
+        var d = Assert.Single(Lint("FROM mcr.microsoft.com/dotnet/sdk:9.0 AS build\nRUN dotnet publish -f net8.0 -o /app\nFROM mcr.microsoft.com/dotnet/aspnet:9.0\n", dotnet), x => x.RuleId == "DNL002");
+        Assert.Equal(3, d.Line);
     }
 
     [Fact]

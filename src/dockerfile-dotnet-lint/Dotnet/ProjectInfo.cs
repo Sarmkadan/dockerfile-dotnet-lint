@@ -15,24 +15,12 @@ public sealed partial record ProjectInfo(
     bool IsWeb,
     string? RuntimeIdentifier)
 {
-    /// <summary>Gets the .NET version of the first <c>netX.Y</c> target framework, if any.</summary>
-    public Version? DotnetVersion
-    {
-        get
-        {
-            foreach (var tfm in TargetFrameworks)
-            {
-                var m = TfmRegex().Match(tfm);
-                if (m.Success)
-                {
-                    return new Version(int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture),
-                        int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture));
-                }
-            }
+    /// <summary>Gets the .NET version of the first <c>netX.Y</c> or <c>netcoreappX.Y</c> target framework, if any.</summary>
+    public Version? DotnetVersion => TargetFrameworks.Select(ParseTfm).FirstOrDefault(v => v is not null);
 
-            return null;
-        }
-    }
+    /// <summary>Gets the distinct .NET versions of all <c>netX.Y</c> and <c>netcoreappX.Y</c> target frameworks in ascending order; empty when none.</summary>
+    public IReadOnlyList<Version> DotnetVersions =>
+        TargetFrameworks.Select(ParseTfm).OfType<Version>().Distinct().Order().ToList();
 
     /// <summary>Loads a project file from disk.</summary>
     public static ProjectInfo Load(string path) => Parse(File.ReadAllText(path), path);
@@ -62,6 +50,14 @@ public sealed partial record ProjectInfo(
         return new ProjectInfo(path, tfms, Flag("SelfContained") || aot, aot, isWeb, Prop("RuntimeIdentifier"));
     }
 
-    [GeneratedRegex(@"^net(\d+)\.(\d+)", RegexOptions.IgnoreCase)]
+    private static Version? ParseTfm(string tfm)
+    {
+        var m = TfmRegex().Match(tfm);
+        return m.Success
+            ? new Version(int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture))
+            : null;
+    }
+
+    [GeneratedRegex(@"^net(?:coreapp)?(\d+)\.(\d+)", RegexOptions.IgnoreCase)]
     private static partial Regex TfmRegex();
 }

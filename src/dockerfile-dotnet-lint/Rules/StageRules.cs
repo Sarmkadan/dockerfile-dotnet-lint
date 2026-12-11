@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
+using DockerfileDotnetLint.Parsing;
 
 namespace DockerfileDotnetLint.Rules;
 
@@ -53,11 +55,17 @@ public sealed class TagTfmMismatchRule : DockerRule
     /// <inheritdoc />
     public override IEnumerable<Diagnostic> Check(LintContext context)
     {
-        var expected = context.Dotnet.DotnetVersion;
-        if (expected is null)
+        var targets = context.Dotnet.DotnetVersions;
+        if (targets.Count == 0)
         {
             yield break;
         }
+
+        // An explicit 'dotnet publish -f netX.Y' produces only that framework, so the runtime must match it.
+        var published = PublishedFramework(context.Dockerfile);
+        IReadOnlyList<Version> expected = published is null ? targets : [published];
+        var highest = targets[^1];
+        var targetList = string.Join(", ", expected.Select(v => $"net{v}"));
 
         foreach (var stage in context.Dockerfile.Stages.Where(s => s.Parent is null && s.Image.IsDotnet))
         {
@@ -67,14 +75,34 @@ public sealed class TagTfmMismatchRule : DockerRule
                 continue;
             }
 
-            // The SDK may be newer than the target (it can build older TFMs); the runtime must match exactly.
-            var mismatch = stage.Image.Flavor == "sdk" ? actual < expected : actual != expected;
+            // The SDK may be newer than the target (it can build older TFMs) but must cover the highest one;
+            // the runtime must be one of the targeted versions.
+            var mismatch = stage.Image.Flavor == "sdk" ? actual < highest : !expected.Contains(actual);
             if (mismatch)
             {
-                yield return Report($"Stage '{stage.DisplayName}' uses {stage.Image.Flavor}:{stage.Image.Tag} but the project targets net{expected}.",
+                yield return Report($"Stage '{stage.DisplayName}' uses {stage.Image.Flavor}:{stage.Image.Tag} but the project targets {targetList}.",
                     stage.From.Line, stage);
             }
         }
+    }
+
+    private static readonly Regex PublishFrameworkRegex = new(@"\bdotnet\s+publish\b[^&;|]*?\s(?:-f|--framework)(?:\s+|=)net(\d+)\.(\d+)", RegexOptions.IgnoreCase);
+
+    /// <summary>Returns the framework named by the first RUN <c>dotnet publish -f</c> or <c>--framework</c>, if any.</summary>
+    private static Version? PublishedFramework(Dockerfile dockerfile)
+    {
+        foreach (var run in dockerfile.Instructions.Where(i => i.Keyword == "RUN"))
+        {
+            // Exec form quotes and commas are normalised so that ["dotnet", "publish", "-f", "net8.0"] matches too.
+            var text = run.Arguments.Replace('"', ' ').Replace(',', ' ');
+            var m = PublishFrameworkRegex.Match(text);
+            if (m.Success)
+            {
+                return new Version(int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture));
+            }
+        }
+
+        return null;
     }
 }
 

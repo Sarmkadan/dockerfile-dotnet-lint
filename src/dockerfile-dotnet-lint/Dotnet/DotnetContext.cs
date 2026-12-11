@@ -34,6 +34,9 @@ public sealed class DotnetContext
     /// <summary>Gets the inferred .NET version, if known.</summary>
     public Version? DotnetVersion => Primary?.DotnetVersion;
 
+    /// <summary>Gets the distinct .NET versions the primary project targets, ascending; empty when unknown.</summary>
+    public IReadOnlyList<Version> DotnetVersions => Primary?.DotnetVersions ?? [];
+
     /// <summary>Gets a value indicating whether the app is published self-contained (or native AOT).</summary>
     public bool SelfContained => Primary?.SelfContained ?? false;
 
