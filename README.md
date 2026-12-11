@@ -51,7 +51,7 @@ Dockerfile:3: warning DNL003: COPY on line 3 copies the whole context before 'do
 | DNL004 | warning | Final stage has no `USER` instruction (chiseled images exempt) |
 | DNL005 | error | Final stage runs as root |
 | DNL006 | info | `mcr.microsoft.com` image not pinned by digest |
-| DNL007 | warning | Floating tag (`latest` or none) |
+| DNL007 | warning | Floating tag (`latest`, `lts`, `stable`, none; also `COPY --from` images) |
 | DNL008 | info | Missing `DOTNET_EnableDiagnostics=0` hardening |
 | DNL009 | error | `HEALTHCHECK` uses curl/wget in a chiseled image |
 | DNL010 | warning | `ASPNETCORE_URLS`/`ASPNETCORE_HTTP_PORTS` port not in `EXPOSE` |

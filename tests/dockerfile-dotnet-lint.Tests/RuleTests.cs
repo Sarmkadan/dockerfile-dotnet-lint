@@ -150,9 +150,37 @@ public class RuleTests
     [InlineData("mcr.microsoft.com/dotnet/aspnet:8.0", false)]
     [InlineData("scratch", false)]
     [InlineData("mcr.microsoft.com/dotnet/aspnet:${TAG}", false)]
+    [InlineData("node:lts", true)]
+    [InlineData("node:lts-alpine", true)]
+    [InlineData("ubuntu:rolling", true)]
+    [InlineData("nginx:stable-alpine", true)]
+    [InlineData("ghcr.io/org/tool:main", true)]
+    [InlineData("node:22-bookworm", false)]
+    [InlineData("mcr.microsoft.com/dotnet/aspnet:8.0-alpine", false)]
+    [InlineData("ubuntu:latest@sha256:0000000000000000000000000000000000000000000000000000000000000000", false)]
     public void Dnl007_FloatingTag(string image, bool expected)
     {
         Assert.Equal(expected, Ids($"FROM {image}\n").Contains("DNL007"));
+    }
+
+    [Fact]
+    public void Dnl007_CopyFromExternalImage_IsChecked()
+    {
+        var latest = Lint("FROM alpine:3.20\nCOPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv\n").Where(d => d.RuleId == "DNL007").ToList();
+        Assert.Single(latest);
+        Assert.Equal(2, latest[0].Line);
+
+        Assert.DoesNotContain("DNL007", Ids("FROM alpine:3.20\nCOPY --from=ghcr.io/astral-sh/uv:0.5.1 /uv /bin/uv\n"));
+
+        var untagged = Lint("FROM alpine:3.20\nCOPY --from=busybox /bin/sh /bin/sh\n").Where(d => d.RuleId == "DNL007").ToList();
+        Assert.Single(untagged);
+        Assert.Equal(2, untagged[0].Line);
+    }
+
+    [Fact]
+    public void Dnl007_CopyFromStage_IsNotAnImage()
+    {
+        Assert.DoesNotContain("DNL007", Ids("FROM alpine:3.20 AS build\nFROM alpine:3.20\nCOPY --from=build /a /a\nCOPY --from=0 /b /b\nCOPY --from=$SRC /c /c\n"));
     }
 
     [Fact]

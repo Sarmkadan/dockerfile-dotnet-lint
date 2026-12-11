@@ -1,3 +1,5 @@
+using DockerfileDotnetLint.Parsing;
+
 namespace DockerfileDotnetLint.Rules;
 
 /// <summary>DNL006: a Microsoft image is not pinned by digest.</summary>
@@ -27,14 +29,19 @@ public sealed class DigestPinningRule : DockerRule
     }
 }
 
-/// <summary>DNL007: an image uses <c>latest</c> or no tag at all.</summary>
+/// <summary>DNL007: a base image or <c>COPY --from</c> image uses a floating tag (<c>latest</c>, <c>lts</c>, none, ...).</summary>
 public sealed class FloatingTagRule : DockerRule
 {
+    private static readonly HashSet<string> FloatingAliases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "latest", "stable", "edge", "lts", "current", "rolling", "nightly", "mainline", "main", "master", "dev",
+    };
+
     /// <inheritdoc />
     public override string Id => "DNL007";
 
     /// <inheritdoc />
-    public override string Title => "Base image uses a floating tag (latest or none)";
+    public override string Title => "Base image uses a floating tag (latest, lts, stable or none)";
 
     /// <inheritdoc />
     public override Severity Severity => Severity.Warning;
@@ -47,20 +54,43 @@ public sealed class FloatingTagRule : DockerRule
     /// <inheritdoc />
     public override IEnumerable<Diagnostic> Check(LintContext context)
     {
-        foreach (var stage in context.Dockerfile.Stages.Where(s => s.Parent is null))
+        foreach (var stage in context.Dockerfile.Stages)
         {
-            var image = stage.Image;
-            if (image.HasUnresolvedVariables || image.Digest is not null
-                || string.Equals(image.Repository, "scratch", StringComparison.OrdinalIgnoreCase))
+            if (stage.Parent is null && CheckImage(stage.Image, stage.From.Line, stage) is { } baseDiagnostic)
             {
-                continue;
+                yield return baseDiagnostic;
             }
 
-            if (image.Tag is null || string.Equals(image.Tag, "latest", StringComparison.OrdinalIgnoreCase))
+            foreach (var copy in stage.OfKind("COPY"))
             {
-                yield return Report($"{image.Raw} uses a floating tag; pin an explicit version.", stage.From.Line, stage);
+                var from = copy.GetFlag("from");
+                if (string.IsNullOrEmpty(from) || from.Contains('$', StringComparison.Ordinal) || context.Dockerfile.FindStage(from) is not null)
+                {
+                    continue;
+                }
+
+                if (CheckImage(ImageReference.Parse(from), copy.Line, stage) is { } copyDiagnostic)
+                {
+                    yield return copyDiagnostic;
+                }
             }
         }
+    }
+
+    private Diagnostic? CheckImage(ImageReference image, int line, Stage stage)
+    {
+        if (image.HasUnresolvedVariables || image.Digest is not null
+            || string.Equals(image.Repository, "scratch", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        if (image.Tag is null || FloatingAliases.Contains(image.Tag.Split('-')[0]))
+        {
+            return Report($"{image.Raw} uses a floating tag; pin an explicit version.", line, stage);
+        }
+
+        return null;
     }
 }
 
