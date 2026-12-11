@@ -461,11 +461,19 @@ public class RuleTests
     }
 
     [Fact]
-    public void Registry_HasTwelveUniqueRulesWithExplanations()
+    public void Registry_RulesAreUniqueContiguousAndExplained()
     {
         var all = Rules.RuleRegistry.All;
-        Assert.Equal(12, all.Count);
-        Assert.Equal(all.Count, all.Select(r => r.Id).Distinct().Count());
+        var ids = all.Select(r => r.Id).ToList();
+        Assert.Equal(ids.Count, ids.Distinct(StringComparer.Ordinal).Count());
+        Assert.All(ids, id => Assert.Matches("^DNL\\d{3}$", id));
+
+        var sorted = ids.OrderBy(id => id, StringComparer.Ordinal).ToList();
+        var expected = Enumerable.Range(1, all.Count).Select(n => $"DNL{n:000}").ToList();
+        Assert.Equal(expected, sorted);
+        Assert.Equal(sorted, ids);
+
+        Assert.All(all, r => Assert.False(string.IsNullOrWhiteSpace(r.Title)));
         Assert.All(all, r => Assert.False(string.IsNullOrWhiteSpace(r.Explanation)));
     }
 
