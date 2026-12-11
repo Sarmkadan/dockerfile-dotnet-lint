@@ -282,4 +282,75 @@ public class DockerfileParserTests
         Assert.True(cmd.IsExecForm);
         Assert.Empty(cmd.Tokens);
     }
+
+    [Fact]
+    public void Parse_MissingContinuation_ReportsUnknownInstruction()
+    {
+        var df = DockerfileParser.Parse("FROM mcr.microsoft.com/dotnet/sdk:8.0\nRUN dotnet restore\n    && dotnet publish -c Release\n");
+        var error = Assert.Single(df.Errors);
+        Assert.Equal(3, error.Line);
+        Assert.Contains("Unknown instruction '&&'", error.Message, StringComparison.Ordinal);
+        Assert.Contains("line continuation", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Parse_TypoKeyword_ReportsUnknownInstruction()
+    {
+        var df = DockerfileParser.Parse("FROM alpine:3.20\nRUNN echo hi\n");
+        var error = Assert.Single(df.Errors);
+        Assert.Equal(2, error.Line);
+        Assert.Equal("Unknown instruction 'RUNN'.", error.Message);
+        Assert.Single(df.Stages[0].Instructions);
+    }
+
+    [Fact]
+    public void Parse_UnknownBeforeFrom_ReportsSingleError()
+    {
+        var df = DockerfileParser.Parse("COPPY a b\nFROM alpine:3.20\n");
+        var error = Assert.Single(df.Errors);
+        Assert.Equal(1, error.Line);
+    }
+
+    [Fact]
+    public void Parse_AllValidKeywords_NoErrors()
+    {
+        const string df = """
+            from alpine:3.20
+            arg VERSION=1
+            add a.txt /a
+            cmd ["sh"]
+            copy b.txt /b
+            entrypoint ["sh"]
+            env A=1
+            expose 8080
+            healthcheck NONE
+            label a=b
+            maintainer me
+            onbuild RUN echo hi
+            run echo hi
+            shell ["/bin/sh", "-c"]
+            stopsignal SIGTERM
+            user app
+            volume /data
+            workdir /app
+
+            """;
+        Assert.Empty(DockerfileParser.Parse(df).Errors);
+    }
+
+    [Fact]
+    public void Parse_OnbuildWithInvalidTrigger_ReportsError()
+    {
+        var invalid = Assert.Single(DockerfileParser.Parse("FROM alpine:3.20\nONBUILD FROM x\n").Errors);
+        Assert.Equal(2, invalid.Line);
+        Assert.Equal("ONBUILD requires a valid trigger instruction.", invalid.Message);
+        Assert.Empty(DockerfileParser.Parse("FROM alpine:3.20\nONBUILD COPY . /app\n").Errors);
+    }
+
+    [Fact]
+    public void Parse_HeredocBody_DoesNotReportUnknownInstructions()
+    {
+        var df = DockerfileParser.Parse("FROM alpine:3.20\nRUN <<EOF\napt-get update\nEOF\n");
+        Assert.DoesNotContain(df.Errors, e => e.Message.Contains("Unknown instruction", StringComparison.Ordinal));
+    }
 }

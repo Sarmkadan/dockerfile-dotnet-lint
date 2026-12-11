@@ -13,6 +13,12 @@ public static partial class DockerfileParser
     /// <summary>Reads and parses a Dockerfile from disk.</summary>
     public static Dockerfile ParseFile(string path) => Parse(File.ReadAllText(path), path);
 
+    private static readonly HashSet<string> KnownKeywords = new(StringComparer.Ordinal)
+    {
+        "ADD", "ARG", "CMD", "COPY", "ENTRYPOINT", "ENV", "EXPOSE", "FROM", "HEALTHCHECK", "LABEL",
+        "MAINTAINER", "ONBUILD", "RUN", "SHELL", "STOPSIGNAL", "USER", "VOLUME", "WORKDIR",
+    };
+
     /// <summary>Parses Dockerfile text.</summary>
     public static Dockerfile Parse(string text, string path = "Dockerfile")
     {
@@ -22,9 +28,28 @@ public static partial class DockerfileParser
         var globalArgs = new Dictionary<string, string?>(StringComparer.Ordinal);
         var stages = new List<Stage>();
         Stage? current = null;
+        var heredocSeen = false;
 
         foreach (var instruction in instructions)
         {
+            var unknownKeyword = !KnownKeywords.Contains(instruction.Keyword) && !heredocSeen;
+            heredocSeen |= IsHeredocStart(instruction);
+            if (unknownKeyword)
+            {
+                var message = $"Unknown instruction '{instruction.Keyword}'.";
+                if (instruction.Keyword.Length > 0 && !char.IsAsciiLetter(instruction.Keyword[0]))
+                {
+                    message += " A line continuation may be missing on the previous line.";
+                }
+
+                errors.Add(new ParseError(instruction.Line, message));
+            }
+
+            if (instruction.Keyword == "ONBUILD" && !IsValidOnbuildTrigger(instruction.Arguments))
+            {
+                errors.Add(new ParseError(instruction.Line, "ONBUILD requires a valid trigger instruction."));
+            }
+
             if (instruction.Keyword == "FROM")
             {
                 current = CreateStage(instruction, stages, globalArgs, errors);
@@ -34,6 +59,11 @@ public static partial class DockerfileParser
 
             if (current is null)
             {
+                if (unknownKeyword)
+                {
+                    continue;
+                }
+
                 if (instruction.Keyword == "ARG")
                 {
                     foreach (var (name, value) in ParseArg(instruction.Arguments))
@@ -55,6 +85,18 @@ public static partial class DockerfileParser
 
         return new Dockerfile(path, instructions, stages, globalArgs, errors);
     }
+
+    private static bool IsValidOnbuildTrigger(string arguments)
+    {
+        var trigger = arguments.Split(' ', 2)[0].ToUpperInvariant();
+        return KnownKeywords.Contains(trigger) && trigger is not ("ONBUILD" or "FROM" or "MAINTAINER");
+    }
+
+    // Heredoc bodies are still split into pseudo-instructions by ReadInstructions (heredoc support is a
+    // separately queued task). Until the parser understands heredocs, the body lines after a heredoc start
+    // are not instructions, so unknown keywords are not reported for the rest of the file. Delete this helper
+    // and the heredocSeen guard in Parse once heredocs are parsed.
+    private static bool IsHeredocStart(Instruction instruction) => HeredocStartRegex().IsMatch(instruction.Arguments);
 
     private static void ApplyScope(Stage stage, Instruction instruction, Dictionary<string, string?> globalArgs)
     {
@@ -426,6 +468,9 @@ public static partial class DockerfileParser
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex WhitespaceRegex();
+
+    [GeneratedRegex(@"<<-?[""']?[A-Za-z_]")]
+    private static partial Regex HeredocStartRegex();
 
     // Letters are listed in both cases instead of using IgnoreCase, which would also match
     // non-ASCII case-folding variants such as the Kelvin sign.

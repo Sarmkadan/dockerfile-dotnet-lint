@@ -386,4 +386,11 @@ public class RuleTests
         Assert.Equal(all.Count, all.Select(r => r.Id).Distinct().Count());
         Assert.All(all, r => Assert.False(string.IsNullOrWhiteSpace(r.Explanation)));
     }
+
+    [Fact]
+    public void Dnl000_UnknownInstruction_IsReportedByLinter()
+    {
+        var d = Assert.Single(Lint("FROM mcr.microsoft.com/dotnet/sdk:8.0\nRUN dotnet restore\n    && dotnet publish -c Release\n"), x => x.RuleId == "DNL000");
+        Assert.Equal(3, d.Line);
+    }
 }
