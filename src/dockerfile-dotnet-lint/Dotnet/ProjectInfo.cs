@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using System.Xml;
 using System.Xml.Linq;
+using DockerfileDotnetLint.Parsing;
 
 namespace DockerfileDotnetLint.Dotnet;
 
@@ -15,6 +17,9 @@ public sealed partial record ProjectInfo(
     bool IsWeb,
     string? RuntimeIdentifier)
 {
+    /// <summary>Maximum project file size read by <see cref="Load"/>: 2 MiB.</summary>
+    private const long MaxProjectBytes = 2 * 1024 * 1024;
+
     /// <summary>Gets the .NET version of the first <c>netX.Y</c> or <c>netcoreappX.Y</c> target framework, if any.</summary>
     public Version? DotnetVersion => TargetFrameworks.Select(ParseTfm).FirstOrDefault(v => v is not null);
 
@@ -23,16 +28,24 @@ public sealed partial record ProjectInfo(
         TargetFrameworks.Select(ParseTfm).OfType<Version>().Distinct().Order().ToList();
 
     /// <summary>Loads a project file from disk.</summary>
-    public static ProjectInfo Load(string path) => Parse(File.ReadAllText(path), path);
+    /// <exception cref="InvalidDataException">The file is larger than 2 MiB; it is not read.</exception>
+    /// <exception cref="XmlException">The XML is malformed or contains a DTD.</exception>
+    public static ProjectInfo Load(string path) => Parse(BoundedFile.ReadAllText(path, MaxProjectBytes), path);
 
     /// <summary>
     /// Parses project XML. Properties whose element or parent <c>PropertyGroup</c> is conditioned on a Debug-only
     /// configuration (<c>$(Configuration)=='Debug'</c> or <c>!='Release'</c>) are ignored, because the image builds Release.
     /// Other conditional properties are read as if their condition held.
     /// </summary>
+    /// <exception cref="XmlException">The XML is malformed or contains a DTD declaration, which is rejected rather than expanded.</exception>
     public static ProjectInfo Parse(string xml, string path)
     {
-        var doc = XDocument.Parse(xml);
+        using var reader = XmlReader.Create(new StringReader(xml), new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit,
+            XmlResolver = null,
+        });
+        var doc = XDocument.Load(reader);
         var root = doc.Root ?? throw new InvalidDataException($"Project file '{path}' has no root element.");
 
         string? Prop(string name) => root.Descendants()

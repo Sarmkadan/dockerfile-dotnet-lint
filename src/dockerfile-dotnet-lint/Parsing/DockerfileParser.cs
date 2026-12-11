@@ -10,8 +10,12 @@ namespace DockerfileDotnetLint.Parsing;
 /// </summary>
 public static partial class DockerfileParser
 {
+    /// <summary>Maximum Dockerfile size read by <see cref="ParseFile"/>: 1 MiB.</summary>
+    private const long MaxDockerfileBytes = 1024 * 1024;
+
     /// <summary>Reads and parses a Dockerfile from disk.</summary>
-    public static Dockerfile ParseFile(string path) => Parse(File.ReadAllText(path), path);
+    /// <exception cref="InvalidDataException">The file is larger than 1 MiB; it is not read.</exception>
+    public static Dockerfile ParseFile(string path) => Parse(BoundedFile.ReadAllText(path, MaxDockerfileBytes), path);
 
     private static readonly HashSet<string> KnownKeywords = new(StringComparer.Ordinal)
     {
