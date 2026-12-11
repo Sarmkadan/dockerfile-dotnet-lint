@@ -264,11 +264,59 @@ public static partial class DockerfileParser
 
     private static Instruction Build(string logical, int start, int end)
     {
-        var text = WhitespaceRegex().Replace(logical.Trim(), " ");
+        var text = CollapseWhitespace(logical.Trim());
         var space = text.IndexOf(' ', StringComparison.Ordinal);
         var keyword = (space < 0 ? text : text[..space]).ToUpperInvariant();
         var args = space < 0 ? string.Empty : text[(space + 1)..];
         return new Instruction(keyword, args, start, end);
+    }
+
+    /// <summary>
+    /// Replaces each run of whitespace outside single or double quotes with one space. Whitespace inside
+    /// quotes is kept verbatim. A <c>\"</c> inside double quotes does not close the quote. An unterminated
+    /// quote treats the rest of the text as quoted.
+    /// </summary>
+    private static string CollapseWhitespace(string text)
+    {
+        var result = new StringBuilder(text.Length);
+        char? quote = null;
+        var pendingSpace = false;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (quote is null && char.IsWhiteSpace(c))
+            {
+                pendingSpace = true;
+                continue;
+            }
+
+            if (pendingSpace)
+            {
+                result.Append(' ');
+                pendingSpace = false;
+            }
+
+            if (quote is null)
+            {
+                if (c is '"' or '\'')
+                {
+                    quote = c;
+                }
+            }
+            else if (quote == '"' && c == '\\' && i + 1 < text.Length && text[i + 1] == '"')
+            {
+                result.Append(c).Append(text[++i]);
+                continue;
+            }
+            else if (c == quote)
+            {
+                quote = null;
+            }
+
+            result.Append(c);
+        }
+
+        return result.ToString();
     }
 
     /// <summary>Parses <c>ARG name[=default] [name2[=default]]</c>.</summary>
@@ -465,9 +513,6 @@ public static partial class DockerfileParser
 
     [GeneratedRegex(@"^#\s*([a-zA-Z]+)\s*=\s*(.*)$")]
     private static partial Regex DirectiveRegex();
-
-    [GeneratedRegex(@"\s+")]
-    private static partial Regex WhitespaceRegex();
 
     [GeneratedRegex(@"<<-?[""']?[A-Za-z_]")]
     private static partial Regex HeredocStartRegex();

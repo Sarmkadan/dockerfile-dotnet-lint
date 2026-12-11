@@ -353,4 +353,32 @@ public class DockerfileParserTests
         var df = DockerfileParser.Parse("FROM alpine:3.20\nRUN <<EOF\napt-get update\nEOF\n");
         Assert.DoesNotContain(df.Errors, e => e.Message.Contains("Unknown instruction", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void Parse_QuotedEnvValue_KeepsInnerWhitespace()
+    {
+        var df = DockerfileParser.Parse("FROM a\nENV G=\"hello   world\"\n");
+        Assert.Equal("hello   world", df.Stages[0].Env["G"]);
+    }
+
+    [Fact]
+    public void Parse_UnquotedWhitespace_IsStillCollapsed()
+    {
+        var df = DockerfileParser.Parse("FROM a\nRUN   apt-get    update\n");
+        Assert.Equal("apt-get update", Assert.Single(df.Stages[0].Instructions).Arguments);
+    }
+
+    [Fact]
+    public void Parse_UnterminatedQuote_DoesNotThrow()
+    {
+        var df = DockerfileParser.Parse("FROM a\nRUN echo \"abc  d\n");
+        Assert.Equal("echo \"abc  d", Assert.Single(df.Stages[0].Instructions).Arguments);
+    }
+
+    [Fact]
+    public void Parse_TabsOutsideQuotes_BecomeSingleSpace()
+    {
+        var df = DockerfileParser.Parse("FROM a\nRUN\techo\t\t\"a\tb\"\n");
+        Assert.Equal("echo \"a\tb\"", Assert.Single(df.Stages[0].Instructions).Arguments);
+    }
 }
