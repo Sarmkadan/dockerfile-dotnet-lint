@@ -188,7 +188,66 @@ public class RuleTests
         const string hc = "HEALTHCHECK --interval=30s CMD curl -f http://localhost:8080/health || exit 1\n";
         Assert.Contains("DNL009", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0-jammy-chiseled\n" + hc));
         Assert.DoesNotContain("DNL009", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0\n" + hc));
-        Assert.DoesNotContain("DNL009", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0-jammy-chiseled\nCOPY --from=tools /usr/bin/curl /usr/bin/curl\n" + hc));
+        Assert.DoesNotContain("DNL009", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0-jammy-chiseled\nCOPY --from=tools /usr/bin/curl /usr/bin/curl\nHEALTHCHECK CMD [\"curl\", \"-f\", \"http://localhost:8080/health\"]\n"));
+    }
+
+    [Fact]
+    public void Dnl009_ShellFormOnChiseled_IsReported()
+    {
+        var diags = Lint("FROM mcr.microsoft.com/dotnet/aspnet:8.0-jammy-chiseled\nHEALTHCHECK CMD /app/probe\n").Where(d => d.RuleId == "DNL009").ToList();
+        var d = Assert.Single(diags);
+        Assert.Contains("shell form", d.Message);
+        Assert.Equal(2, d.Line);
+    }
+
+    [Fact]
+    public void Dnl009_ExecFormProbe_IsAccepted()
+    {
+        Assert.DoesNotContain("DNL009", Ids("FROM mcr.microsoft.com/dotnet/aspnet:8.0-jammy-chiseled\nHEALTHCHECK CMD [\"/app/probe\"]\n"));
+    }
+
+    [Fact]
+    public void Dnl009_ExecFormCurl_IsReported()
+    {
+        var diags = Lint("FROM mcr.microsoft.com/dotnet/aspnet:8.0-jammy-chiseled\nHEALTHCHECK CMD [\"curl\", \"-f\", \"http://localhost:8080/health\"]\n").Where(d => d.RuleId == "DNL009").ToList();
+        var d = Assert.Single(diags);
+        Assert.Contains("curl", d.Message);
+    }
+
+    [Fact]
+    public void Dnl009_HealthcheckNone_OverridesInherited()
+    {
+        const string dockerfile =
+            "FROM mcr.microsoft.com/dotnet/aspnet:8.0-jammy-chiseled AS base\n" +
+            "HEALTHCHECK CMD [\"curl\", \"-f\", \"http://localhost:8080/health\"]\n" +
+            "FROM base\n" +
+            "HEALTHCHECK NONE\n";
+        Assert.DoesNotContain("DNL009", Ids(dockerfile));
+    }
+
+    [Fact]
+    public void Dnl009_OnlyLastHealthcheckCounts()
+    {
+        Assert.DoesNotContain("DNL009", Ids(
+            "FROM mcr.microsoft.com/dotnet/aspnet:8.0-jammy-chiseled\n" +
+            "HEALTHCHECK CMD [\"curl\", \"-f\", \"http://localhost:8080/health\"]\n" +
+            "HEALTHCHECK CMD [\"/app/probe\"]\n"));
+
+        var diags = Lint(
+            "FROM mcr.microsoft.com/dotnet/aspnet:8.0-jammy-chiseled\n" +
+            "HEALTHCHECK CMD [\"/app/probe\"]\n" +
+            "HEALTHCHECK CMD [\"curl\", \"-f\", \"http://localhost:8080/health\"]\n").Where(d => d.RuleId == "DNL009").ToList();
+        var d = Assert.Single(diags);
+        Assert.Equal(3, d.Line);
+    }
+
+    [Fact]
+    public void Dnl009_UnrelatedCopyMentioningCurl_DoesNotExempt()
+    {
+        Assert.Contains("DNL009", Ids(
+            "FROM mcr.microsoft.com/dotnet/aspnet:8.0-jammy-chiseled\n" +
+            "COPY curl-config.json /app/\n" +
+            "HEALTHCHECK CMD [\"curl\", \"-f\", \"http://localhost:8080/health\"]\n"));
     }
 
     [Theory]

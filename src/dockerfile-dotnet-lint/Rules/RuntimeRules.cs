@@ -181,19 +181,53 @@ public sealed partial class HealthcheckToolRule : DockerRule
             yield break;
         }
 
-        var bringsTool = final.OfKind("COPY").Any(c => ToolRegex().IsMatch(c.Arguments));
-        foreach (var hc in final.OfKindInherited("HEALTHCHECK"))
+        // Docker runs only the last HEALTHCHECK in the inherited chain; NONE disables the check.
+        var hc = final.OfKindInherited("HEALTHCHECK").LastOrDefault();
+        if (hc is null || (hc.PositionalTokens.Count > 0 && string.Equals(hc.PositionalTokens[0], "NONE", StringComparison.OrdinalIgnoreCase)))
         {
-            var match = ToolRegex().Match(hc.Arguments);
-            if (match.Success && !bringsTool)
-            {
-                yield return Report($"HEALTHCHECK calls '{match.Value}' but {final.Image.Raw} does not contain it.", hc.Line, final);
-            }
+            yield break;
+        }
+
+        var cmd = CmdPrefixRegex().Match(hc.Arguments);
+        if (!cmd.Success)
+        {
+            yield break;
+        }
+
+        var command = hc.Arguments[cmd.Length..].Trim();
+        if (!Tokenizer.TryParseExecForm(command, out var items))
+        {
+            // Shell form runs through /bin/sh -c, which chiseled images do not contain.
+            yield return Report(
+                $"HEALTHCHECK uses shell form, but {final.Image.Raw} has no /bin/sh; use exec form with a binary that exists in the image.",
+                hc.Line,
+                final);
+            yield break;
+        }
+
+        if (items.Count == 0)
+        {
+            yield break;
+        }
+
+        var tool = Path.GetFileName(items[0]);
+        if (!HttpTools.Contains(tool, StringComparer.OrdinalIgnoreCase))
+        {
+            yield break;
+        }
+
+        var bundled = final.OfKindInherited("COPY").Any(c =>
+            c.PositionalTokens.Any(t => string.Equals(Path.GetFileName(t.TrimEnd('/')), tool, StringComparison.OrdinalIgnoreCase)));
+        if (!bundled)
+        {
+            yield return Report($"HEALTHCHECK calls '{tool}' but {final.Image.Raw} does not contain it.", hc.Line, final);
         }
     }
 
-    [GeneratedRegex(@"\b(curl|wget)\b")]
-    private static partial Regex ToolRegex();
+    private static readonly string[] HttpTools = ["curl", "wget"];
+
+    [GeneratedRegex(@"^\s*(?:--\S+\s+)*CMD\s+", RegexOptions.IgnoreCase)]
+    private static partial Regex CmdPrefixRegex();
 }
 
 /// <summary>DNL010: the port Kestrel listens on is not in EXPOSE.</summary>
