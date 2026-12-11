@@ -56,11 +56,18 @@ internal static class Tokenizer
         for (var i = 0; i < trimmed.Length; i++)
         {
             var c = trimmed[i];
+            // Backslash escapes follow Docker's default escape character ('\'); a Dockerfile that
+            // declares "# escape=`" is not handled here because Tokenizer has no escape parameter.
             if (quote is not null)
             {
                 if (c == quote)
                 {
                     quote = null;
+                }
+                else if (c == '\\' && quote == '"' && i + 1 < trimmed.Length && (trimmed[i + 1] is '"' or '\\' or '$'))
+                {
+                    // Inside double quotes only \" \\ and \$ are escapes; any other backslash is literal.
+                    current.Append(trimmed[++i]);
                 }
                 else
                 {
@@ -70,7 +77,14 @@ internal static class Tokenizer
                 continue;
             }
 
-            if (c is '"' or '\'')
+            if (c == '\\' && i + 1 < trimmed.Length)
+            {
+                // Outside quotes the escaped character is taken literally, including whitespace and quotes.
+                // A trailing lone backslash falls through and is kept as-is.
+                current.Append(trimmed[++i]);
+                hasToken = true;
+            }
+            else if (c is '"' or '\'')
             {
                 quote = c;
                 hasToken = true;
